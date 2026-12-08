@@ -1,0 +1,23 @@
+{
+  "name": "Native64_V2_H4_G128_GPTQ",
+  "panel_sha256": "c9e45192fa54d9c17ca8472616bc9ec7d08b47123af005a70af54975166d494e",
+  "elapsed_s": 16.25,
+  "summary": {
+    "technical": {
+      "hits": 2620,
+      "agreement_bf16": 3699,
+      "positions": 4096,
+      "nll": 1.590824,
+      "top1_pct": 63.96,
+      "bf16_agree_pct": 90.31
+    },
+    "fiction": {
+      "hits": 1820,
+      "agreement_bf16": 3618,
+      "positions": 4096,
+      "nll": 2.651157,
+      "top1_pct": 44.43,
+      "bf16_agree_pct": 88.33
+    }
+  }
+}
