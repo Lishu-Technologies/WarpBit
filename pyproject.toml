@@ -7,7 +7,7 @@ name = "warpbit"
 version = "0.1.0"
 description = "WarpBit: Ultra-low-bit (2.5-bit Trellis & 4.125-bit Hadamard INT4) zero-LUT register-level CUDA inference kernels and vLLM plugin."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
 authors = [
   { name = "WarpBit Team" },
@@ -17,7 +17,7 @@ classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: Apache Software License",
+  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]

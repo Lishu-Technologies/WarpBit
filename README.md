@@ -6,7 +6,7 @@
 
 *Run **Qwen3.5-27B at 24.5 tok/s** on a single **12 GB RTX 3060** (beating unquantized BF16 9B) — or run **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin** with **4.2× KV Cache capacity**.*
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
 [![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
 
@@ -162,4 +162,9 @@ For commercial licensing, WarpBit Vault PoC trial keys, or custom optimization i
 
 ## License
 
-The open-source **WarpBit** inference engine (`H4-G128`, `T2.5`, `zc_embed`, quantizers, and vLLM plugin) is licensed under the [Apache License 2.0](LICENSE). **WarpBit Vault** (in-register ciphertext inference DRM) is licensed separately under commercial terms.
+**WarpBit** is dual-licensed under the [**GNU Affero General Public License v3.0 (AGPL-3.0)**](LICENSE) and a [**Commercial License**](COMMERCIAL_LICENSE.md):
+
+- **Personal, academic, and open-source use:** Free under [AGPL-3.0](LICENSE).
+- **Closed-source commercial products, appliances, or proprietary API services:** Require a [Commercial License](COMMERCIAL_LICENSE.md) (no AGPL-3.0 copyleft obligations).
+- **WarpBit Vault (in-register ciphertext inference DRM):** Closed-source commercial SDK licensed separately.
+- **Pre-quantized weights (HuggingFace):** Governed by their respective upstream base-model licenses.
