@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "warpbit"
+version = "0.1.0"
+description = "WarpBit: Ultra-low-bit (2.5-bit Trellis & 4.125-bit Hadamard INT4) zero-LUT register-level CUDA inference kernels and vLLM plugin."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+authors = [
+  { name = "WarpBit Team" },
+]
+keywords = ["llm", "quantization", "cuda", "vllm", "inference", "trellis", "hadamard", "4bit", "2.5bit"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "torch>=2.3",
+  "safetensors>=0.4",
+  "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+vllm = ["vllm>=0.30"]
+quant = ["transformers>=4.45", "datasets>=2.18", "tqdm>=4.66"]
+
+[project.scripts]
+warpbit = "warpbit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["warpbit*"]

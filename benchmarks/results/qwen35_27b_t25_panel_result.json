@@ -1,0 +1,20 @@
+{
+  "name": "Qwen3.5-27B_RouteB_T2p5_LDLQ",
+  "gpu_weights_gib": 8.28,
+  "panel_sha256": "c9e45192fa54d9c17ca8472616bc9ec7d08b47123af005a70af54975166d494e",
+  "elapsed_s": 41.18,
+  "summary": {
+    "technical": {
+      "hits": 2667,
+      "positions": 4096,
+      "nll": 1.498719,
+      "top1_pct": 65.11
+    },
+    "fiction": {
+      "hits": 1898,
+      "positions": 4096,
+      "nll": 2.457975,
+      "top1_pct": 46.34
+    }
+  }
+}

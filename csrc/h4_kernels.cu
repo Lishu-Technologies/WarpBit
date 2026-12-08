@@ -1,0 +1,404 @@
+#include <cuda_runtime.h>
+#include <cuda_fp16.h>
+#include <stdint.h>
+
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef unsigned char u8;
+
+__device__ __forceinline__ float h4_f32(u16 v) {
+    float x;
+    asm("cvt.f32.f16 %0, %1;" : "=f"(x) : "h"(v));
+    return x;
+}
+
+__device__ __forceinline__ u16 h4_f16(float v) {
+    u16 x;
+    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(x) : "f"(v));
+    return x;
+}
+
+// Fast register-only INT4 (u in 0..15) -> signed fp16x2 (u - 8) using lop3 + sub.f16x2!
+// Layout of packed u32 q:
+//   shift=0  -> bits [0..3]=u0,   [16..19]=u1
+//   shift=4  -> bits [4..7]=u2,   [20..23]=u3
+//   shift=8  -> bits [8..11]=u4,  [24..27]=u5
+//   shift=12 -> bits [12..15]=u6, [28..31]=u7
+__device__ __forceinline__ u32 dequant_pair_s0(u32 q) {
+    u32 h;
+    asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(h) : "r"(q), "r"(0x000F000Fu), "r"(0x64006400u));
+    u32 out;
+    // Subtract 1032.0 (1024 + 8) in fp16x2: -1032.0 = 0xE408
+    asm("add.rn.f16x2 %0, %1, %2;" : "=r"(out) : "r"(h), "r"(0xE408E408u));
+    return out;
+}
+
+__device__ __forceinline__ u32 dequant_pair_shift(u32 q, int shift) {
+    u32 qs = q >> shift;
+    return dequant_pair_s0(qs);
+}
+
+__device__ __forceinline__ void mma_f16(
+    float (&d)[4], u32 a0, u32 a1, u32 a2, u32 a3, u32 b0, u32 b1
+) {
+    asm("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
+        "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+        : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
+        : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+}
+
+// Block-128 Fast Walsh-Hadamard Transform (normalized by 1/sqrt(128)) on x[M, K] FP16 -> out[M, K] FP16.
+// 1 warp (32 threads) processes ONE 128-element block (4 floats/thread):
+//   2 local butterfly stages (size 2, 4) + 5 warp-shuffle stages (__shfl_xor_sync 1,2,4,8,16) = ZERO shared memory!
+__global__ void h4_fwht128_fp16_kernel(
+    const u16* __restrict__ x_in,
+    u16* __restrict__ x_out,
+    int total_blocks
+) {
+    const int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    if (warp_id >= total_blocks) return;
+    const int lane = threadIdx.x & 31;
+    const size_t base = (size_t)warp_id * 128 + lane * 4;
+
+    // Load 4 fp16 values (64-bit coalesced load)
+    const uint2 raw = *reinterpret_cast<const uint2*>(x_in + base);
+    float v0 = h4_f32((u16)(raw.x & 0xffffu));
+    float v1 = h4_f32((u16)(raw.x >> 16));
+    float v2 = h4_f32((u16)(raw.y & 0xffffu));
+    float v3 = h4_f32((u16)(raw.y >> 16));
+
+    // Stage 1 (stride 1)
+    float a0 = v0 + v1, a1 = v0 - v1;
+    float a2 = v2 + v3, a3 = v2 - v3;
+    // Stage 2 (stride 2)
+    v0 = a0 + a2; v1 = a1 + a3;
+    v2 = a0 - a2; v3 = a1 - a3;
+
+    // Stages 3..7 (strides 4, 8, 16, 32, 64 across 32 lanes via __shfl_xor_sync!)
+#pragma unroll
+    for (int mask = 1; mask <= 16; mask <<= 1) {
+        const float sgn = (lane & mask) ? -1.0f : 1.0f;
+        float o0 = __shfl_xor_sync(0xffffffffu, v0, mask);
+        float o1 = __shfl_xor_sync(0xffffffffu, v1, mask);
+        float o2 = __shfl_xor_sync(0xffffffffu, v2, mask);
+        float o3 = __shfl_xor_sync(0xffffffffu, v3, mask);
+        v0 = o0 + sgn * v0;
+        v1 = o1 + sgn * v1;
+        v2 = o2 + sgn * v2;
+        v3 = o3 + sgn * v3;
+    }
+
+    // Normalize by 1/sqrt(128) = 0.08838834764831845f
+    constexpr float INV_SQRT128 = 0.08838834764831845f;
+    uint2 out;
+    out.x = (u32)h4_f16(v0 * INV_SQRT128) | ((u32)h4_f16(v1 * INV_SQRT128) << 16);
+    out.y = (u32)h4_f16(v2 * INV_SQRT128) | ((u32)h4_f16(v3 * INV_SQRT128) << 16);
+    *reinterpret_cast<uint2*>(x_out + base) = out;
+}
+
+// Pack signed int8 q_int8[rows, k] (values in -8..7) into 100%-coalesced lane-major uint4 layout:
+//   q_tiled shape: [rows/16, k/128, 2(r0/r1), 32(lane)] of uint4 (= 4 u32 = 32 nibbles per lane!)
+// Each u32 holds 8 nibbles in Marlin-aligned order:
+//   u0..u7 -> bits [0..3]=u0, [16..19]=u1, [4..7]=u2, [20..23]=u3, [8..11]=u4, [24..27]=u5, [12..15]=u6, [28..31]=u7
+__global__ void h4_pack_tiled_kernel(
+    const int8_t* __restrict__ q_in,
+    uint4* __restrict__ q_tiled,
+    int rows, int k
+) {
+    const int groups = k >> 7;
+    const int r_tiles = rows >> 4;
+    const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    const int total = r_tiles * groups * 32;
+    if (tid >= total) return;
+    const int lane = tid & 31;
+    const int blk = tid >> 5;
+    const int grp = blk % groups;
+    const int rt = blk / groups;
+    const int g = lane >> 2;
+    const int t = lane & 3;
+    const int c0 = (grp << 7) + (t << 5);
+
+    for (int half = 0; half < 2; ++half) {
+        const int r = rt * 16 + half * 8 + g;
+        const int8_t* src = q_in + (size_t)r * k + c0;
+        u32 words[4];
+#pragma unroll
+        for (int wi = 0; wi < 4; ++wi) {
+            const int8_t* p = src + wi * 8;
+            u32 u0 = (u32)(p[0] + 8) & 15u;
+            u32 u1 = (u32)(p[1] + 8) & 15u;
+            u32 u2 = (u32)(p[2] + 8) & 15u;
+            u32 u3 = (u32)(p[3] + 8) & 15u;
+            u32 u4 = (u32)(p[4] + 8) & 15u;
+            u32 u5 = (u32)(p[5] + 8) & 15u;
+            u32 u6 = (u32)(p[6] + 8) & 15u;
+            u32 u7 = (u32)(p[7] + 8) & 15u;
+            words[wi] = u0 | (u2 << 4) | (u4 << 8) | (u6 << 12)
+                      | (u1 << 16) | (u3 << 20) | (u5 << 24) | (u7 << 28);
+        }
+        q_tiled[((size_t)blk * 2 + half) * 32 + lane] = make_uint4(words[0], words[1], words[2], words[3]);
+    }
+}
+
+// ZERO-SHARED-MEMORY, ZERO-BANK-CONFLICT, SOFTWARE-PREFETCHED Register INT4 Tensor Core Kernel!
+// Processes 2 row-tiles per warp (RT=2 -> 32 rows per warp, 2x reuse of activation x!)
+template <int WARPS, int RT>
+__global__ void __launch_bounds__(WARPS * 32)
+h4_project_fp16_kernel(
+    const uint4* __restrict__ q_tiled,
+    const u16* __restrict__ scales,
+    const u32* __restrict__ x_fp16x2,
+    u16* __restrict__ y_fp16,
+    float* __restrict__ tmp,
+    int rows, int k, int batch, int split
+) {
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    const int g = lane >> 2, t = lane & 3;
+    const int tile_rows = 16 * WARPS * RT;
+    const int row_blocks = (rows + tile_rows - 1) / tile_rows;
+    const int tile = blockIdx.x % row_blocks;
+    const int part = blockIdx.x / row_blocks;
+
+    const int rt_base = (tile * WARPS + warp) * RT;
+    const int k_pairs = k >> 1;
+    const int groups = k >> 7;
+    const int start = (groups * part) / split;
+    const int end = (groups * (part + 1)) / split;
+    if (start >= end) return;
+
+    const u32* vp = (g < batch) ? (x_fp16x2 + (size_t)g * k_pairs) : nullptr;
+
+    float tot[RT][4];
+    int r0_arr[RT], r1_arr[RT];
+    bool ok_arr[RT];
+#pragma unroll
+    for (int rt_i = 0; rt_i < RT; ++rt_i) {
+        r0_arr[rt_i] = (rt_base + rt_i) * 16 + g;
+        r1_arr[rt_i] = r0_arr[rt_i] + 8;
+        ok_arr[rt_i] = (r1_arr[rt_i] < rows);
+        tot[rt_i][0] = 0.0f; tot[rt_i][1] = 0.0f; tot[rt_i][2] = 0.0f; tot[rt_i][3] = 0.0f;
+    }
+
+    // Prefetch first group
+    uint4 qn0[RT], qn1[RT];
+    float sn0[RT], sn1[RT];
+#pragma unroll
+    for (int rt_i = 0; rt_i < RT; ++rt_i) {
+        if (ok_arr[rt_i]) {
+            const size_t blk = (size_t)(rt_base + rt_i) * groups + start;
+            qn0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+            qn1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+            sn0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + start]);
+            sn1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + start]);
+        }
+    }
+
+    for (int grp = start; grp < end; ++grp) {
+        uint4 q0[RT], q1[RT];
+        float s0[RT], s1[RT];
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            q0[rt_i] = qn0[rt_i]; q1[rt_i] = qn1[rt_i];
+            s0[rt_i] = sn0[rt_i]; s1[rt_i] = sn1[rt_i];
+        }
+        // Issue loads for next group while Tensor Cores crunch current group!
+        if (grp + 1 < end) {
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                if (ok_arr[rt_i]) {
+                    const size_t blk = (size_t)(rt_base + rt_i) * groups + (grp + 1);
+                    qn0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                    qn1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                    sn0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + (grp + 1)]);
+                    sn1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + (grp + 1)]);
+                }
+            }
+        }
+
+        // Load activation x once and reuse across all RT row-tiles!
+        const int x_off = ((grp << 7) + (t << 5)) >> 1;
+        uint4 xv0 = vp ? *reinterpret_cast<const uint4*>(vp + x_off + 0) : make_uint4(0, 0, 0, 0);
+        uint4 xv1 = vp ? *reinterpret_cast<const uint4*>(vp + x_off + 4) : make_uint4(0, 0, 0, 0);
+        uint4 xv2 = vp ? *reinterpret_cast<const uint4*>(vp + x_off + 8) : make_uint4(0, 0, 0, 0);
+        uint4 xv3 = vp ? *reinterpret_cast<const uint4*>(vp + x_off + 12) : make_uint4(0, 0, 0, 0);
+
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            if (!ok_arr[rt_i]) continue;
+            float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            // Word 0 (8 cols -> 2 mma)
+            mma_f16(acc, dequant_pair_s0(q0[rt_i].x), dequant_pair_s0(q1[rt_i].x), dequant_pair_shift(q0[rt_i].x, 4), dequant_pair_shift(q1[rt_i].x, 4), xv0.x, xv0.y);
+            mma_f16(acc, dequant_pair_shift(q0[rt_i].x, 8), dequant_pair_shift(q1[rt_i].x, 8), dequant_pair_shift(q0[rt_i].x, 12), dequant_pair_shift(q1[rt_i].x, 12), xv0.z, xv0.w);
+            // Word 1
+            mma_f16(acc, dequant_pair_s0(q0[rt_i].y), dequant_pair_s0(q1[rt_i].y), dequant_pair_shift(q0[rt_i].y, 4), dequant_pair_shift(q1[rt_i].y, 4), xv1.x, xv1.y);
+            mma_f16(acc, dequant_pair_shift(q0[rt_i].y, 8), dequant_pair_shift(q1[rt_i].y, 8), dequant_pair_shift(q0[rt_i].y, 12), dequant_pair_shift(q1[rt_i].y, 12), xv1.z, xv1.w);
+            // Word 2
+            mma_f16(acc, dequant_pair_s0(q0[rt_i].z), dequant_pair_s0(q1[rt_i].z), dequant_pair_shift(q0[rt_i].z, 4), dequant_pair_shift(q1[rt_i].z, 4), xv2.x, xv2.y);
+            mma_f16(acc, dequant_pair_shift(q0[rt_i].z, 8), dequant_pair_shift(q1[rt_i].z, 8), dequant_pair_shift(q0[rt_i].z, 12), dequant_pair_shift(q1[rt_i].z, 12), xv2.z, xv2.w);
+            // Word 3
+            mma_f16(acc, dequant_pair_s0(q0[rt_i].w), dequant_pair_s0(q1[rt_i].w), dequant_pair_shift(q0[rt_i].w, 4), dequant_pair_shift(q1[rt_i].w, 4), xv3.x, xv3.y);
+            mma_f16(acc, dequant_pair_shift(q0[rt_i].w, 8), dequant_pair_shift(q1[rt_i].w, 8), dequant_pair_shift(q0[rt_i].w, 12), dequant_pair_shift(q1[rt_i].w, 12), xv3.z, xv3.w);
+
+            tot[rt_i][0] = fmaf(s0[rt_i], acc[0], tot[rt_i][0]);
+            tot[rt_i][1] = fmaf(s0[rt_i], acc[1], tot[rt_i][1]);
+            tot[rt_i][2] = fmaf(s1[rt_i], acc[2], tot[rt_i][2]);
+            tot[rt_i][3] = fmaf(s1[rt_i], acc[3], tot[rt_i][3]);
+        }
+    }
+
+    const int b0 = 2 * t;
+    const int b1 = b0 + 1;
+#pragma unroll
+    for (int rt_i = 0; rt_i < RT; ++rt_i) {
+        if (!ok_arr[rt_i]) continue;
+        const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
+        if (split == 1) {
+            if (b0 < batch) { y_fp16[(size_t)b0 * rows + r0] = h4_f16(tot[rt_i][0]); y_fp16[(size_t)b0 * rows + r1] = h4_f16(tot[rt_i][2]); }
+            if (b1 < batch) { y_fp16[(size_t)b1 * rows + r0] = h4_f16(tot[rt_i][1]); y_fp16[(size_t)b1 * rows + r1] = h4_f16(tot[rt_i][3]); }
+        } else {
+            if (b0 < batch) { tmp[((size_t)part * batch + b0) * rows + r0] = tot[rt_i][0]; tmp[((size_t)part * batch + b0) * rows + r1] = tot[rt_i][2]; }
+            if (b1 < batch) { tmp[((size_t)part * batch + b1) * rows + r0] = tot[rt_i][1]; tmp[((size_t)part * batch + b1) * rows + r1] = tot[rt_i][3]; }
+        }
+    }
+}
+
+__global__ void h4_reduce_fp16_kernel(
+    const float* __restrict__ tmp, u16* __restrict__ y, int rows, int batch, int split
+) {
+    const size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t n = (size_t)rows * batch;
+    if (i >= n) return;
+    float v = 0.0f;
+    for (int p = 0; p < split; ++p) v += tmp[(size_t)p * n + i];
+    y[i] = h4_f16(v);
+}
+
+// Fast decode from coalesced tiled INT4 -> row-major FP16 for cuBLAS prefill (zero LUT!)
+__global__ void h4_decode_from_tiled_fp16_kernel(
+    const uint4* __restrict__ q_tiled,
+    const u16* __restrict__ scales,
+    u32* __restrict__ out_fp16x2,
+    int rows, int k
+) {
+    const int groups = k >> 7;
+    const int r_tiles = rows >> 4;
+    const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    const int total = r_tiles * groups * 32;
+    if (tid >= total) return;
+    const int lane = tid & 31;
+    const int blk = tid >> 5;
+    const int grp = blk % groups;
+    const int rt = blk / groups;
+    const int g = lane >> 2;
+    const int t = lane & 3;
+    const int k_pairs = k >> 1;
+    const int c_pair_base = ((grp << 7) + (t << 5)) >> 1;
+
+    for (int half = 0; half < 2; ++half) {
+        const int r = rt * 16 + half * 8 + g;
+        const uint4 qv = q_tiled[((size_t)blk * 2 + half) * 32 + lane];
+        const u16 sh = scales[(size_t)r * groups + grp];
+        const u32 sh2 = (u32)sh | ((u32)sh << 16);
+        u32* dst = out_fp16x2 + (size_t)r * k_pairs + c_pair_base;
+        const u32 ws[4] = {qv.x, qv.y, qv.z, qv.w};
+#pragma unroll
+        for (int wi = 0; wi < 4; ++wi) {
+            u32 p0 = dequant_pair_s0(ws[wi]);
+            u32 p1 = dequant_pair_shift(ws[wi], 4);
+            u32 p2 = dequant_pair_shift(ws[wi], 8);
+            u32 p3 = dequant_pair_shift(ws[wi], 12);
+            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 0]) : "r"(p0), "r"(sh2));
+            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 1]) : "r"(p1), "r"(sh2));
+            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 2]) : "r"(p2), "r"(sh2));
+            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 3]) : "r"(p3), "r"(sh2));
+        }
+    }
+}
+
+// Ultra-fast row lookup for 4-bit G128 embed_tokens (row-major packed uint8[vocab, k/2], 2 nibbles/byte)
+__global__ void h4_embed_fp16_kernel(
+    const u8* __restrict__ q_raw,
+    const u16* __restrict__ scales,
+    const int64_t* __restrict__ ids,
+    u32* __restrict__ out_fp16x2,
+    int n_tok, int k, int vocab_size
+) {
+    const int pairs = k >> 1;
+    const int groups = k >> 7;
+    const int tok_i = blockIdx.x;
+    if (tok_i >= n_tok) return;
+    int64_t r = ids[tok_i];
+    if (r < 0 || r >= vocab_size) r = 0;
+    const u8* src = q_raw + (size_t)r * pairs;
+    const u16* sc = scales + (size_t)r * groups;
+    u32* dst = out_fp16x2 + (size_t)tok_i * pairs;
+    for (int j = threadIdx.x; j < pairs; j += blockDim.x) {
+        const u8 b = src[j];
+        const float s = h4_f32(sc[j >> 6]);
+        float a = ((int)(b & 15u) - 8) * s;
+        float c = ((int)(b >> 4) - 8) * s;
+        u32 h;
+        asm("cvt.rn.f16x2.f32 %0, %2, %1;" : "=r"(h) : "f"(a), "f"(c));
+        dst[j] = h;
+    }
+}
+
+extern "C" {
+
+void launch_h4_fwht128_fp16(const u16* x_in, u16* x_out, int n_rows, int k, void* stream_ptr) {
+    const int total_blocks = n_rows * (k >> 7);
+    if (total_blocks <= 0) return;
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    const int warps_per_blk = 4;
+    h4_fwht128_fp16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
+}
+
+void launch_h4_pack_tiled(const int8_t* q_in, uint4* q_tiled, int rows, int k, void* stream_ptr) {
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    const int total = (rows >> 4) * (k >> 7) * 32;
+    h4_pack_tiled_kernel<<<(total + 255) / 256, 256, 0, stream>>>(q_in, q_tiled, rows, k);
+}
+
+void launch_h4_project_fp16(
+    const uint4* q_tiled, const u16* s, const u16* x, u16* y, float* tmp,
+    int rows, int k, int batch, int split, int warps, int rt, void* stream_ptr
+) {
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    const int tile_rows = 16 * warps * rt;
+    const int row_blocks = (rows + tile_rows - 1) / tile_rows;
+    const int grid = row_blocks * split;
+    const int block = warps * 32;
+    const u32* x32 = reinterpret_cast<const u32*>(x);
+    if (rt == 2) {
+        if (warps == 8) h4_project_fp16_kernel<8, 2><<<grid, block, 0, stream>>>(q_tiled, s, x32, y, tmp, rows, k, batch, split);
+        else if (warps == 4) h4_project_fp16_kernel<4, 2><<<grid, block, 0, stream>>>(q_tiled, s, x32, y, tmp, rows, k, batch, split);
+        else h4_project_fp16_kernel<2, 2><<<grid, block, 0, stream>>>(q_tiled, s, x32, y, tmp, rows, k, batch, split);
+    } else {
+        if (warps == 8) h4_project_fp16_kernel<8, 1><<<grid, block, 0, stream>>>(q_tiled, s, x32, y, tmp, rows, k, batch, split);
+        else if (warps == 4) h4_project_fp16_kernel<4, 1><<<grid, block, 0, stream>>>(q_tiled, s, x32, y, tmp, rows, k, batch, split);
+        else h4_project_fp16_kernel<2, 1><<<grid, block, 0, stream>>>(q_tiled, s, x32, y, tmp, rows, k, batch, split);
+    }
+    if (split > 1) {
+        const size_t n = (size_t)rows * batch;
+        h4_reduce_fp16_kernel<<<(int)((n + 255) / 256), 256, 0, stream>>>(tmp, y, rows, batch, split);
+    }
+}
+
+void launch_h4_decode_from_tiled_fp16(
+    const uint4* q_tiled, const u16* s, u32* out_fp16x2, int rows, int k, void* stream_ptr
+) {
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    const int total = (rows >> 4) * (k >> 7) * 32;
+    h4_decode_from_tiled_fp16_kernel<<<(total + 255) / 256, 256, 0, stream>>>(q_tiled, s, out_fp16x2, rows, k);
+}
+
+void launch_h4_embed_fp16(
+    const u8* q_raw, const u16* s, const int64_t* ids, u32* out_fp16x2,
+    int n_tok, int k, int vocab_size, void* stream_ptr
+) {
+    if (n_tok <= 0) return;
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    h4_embed_fp16_kernel<<<n_tok, 256, 0, stream>>>(q_raw, s, ids, out_fp16x2, n_tok, k, vocab_size);
+}
+
+}

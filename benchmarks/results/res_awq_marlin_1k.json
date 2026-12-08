@@ -1,0 +1,62 @@
+[
+  {
+    "context_len": 1024,
+    "batch": 1,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 45.78,
+    "per_req_tok_s": 45.78,
+    "step_ms_median": 22.068,
+    "prefill_plus_1_ms": 651.5,
+    "all_decode_tok_s": [
+      45.01,
+      45.78,
+      47.21
+    ]
+  },
+  {
+    "context_len": 1024,
+    "batch": 2,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 83.56,
+    "per_req_tok_s": 41.78,
+    "step_ms_median": 23.181,
+    "prefill_plus_1_ms": 1328.9,
+    "all_decode_tok_s": [
+      83.56,
+      83.53,
+      87.32
+    ]
+  },
+  {
+    "context_len": 1024,
+    "batch": 4,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 168.62,
+    "per_req_tok_s": 42.16,
+    "step_ms_median": 23.835,
+    "prefill_plus_1_ms": 2591.1,
+    "all_decode_tok_s": [
+      162.45,
+      168.62,
+      171.38
+    ]
+  },
+  {
+    "context_len": 1024,
+    "batch": 8,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 342.34,
+    "per_req_tok_s": 42.79,
+    "step_ms_median": 27.019,
+    "prefill_plus_1_ms": 5206.0,
+    "all_decode_tok_s": [
+      290.03,
+      359.8,
+      342.34
+    ]
+  }
+]

@@ -1,0 +1,94 @@
+"""Dynamic ctypes bindings for WarpBit compiled CUDA shared libraries."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from pathlib import Path
+
+_LIB_H4 = None
+_LIB_T25 = None
+_LIB_ZC = None
+
+
+def find_lib_dir() -> Path:
+    """Locate the directory containing compiled libwarpbit_*.so binaries."""
+    candidates = []
+    env_dir = os.environ.get("WARPBIT_LIB_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir))
+    pkg_dir = Path(__file__).resolve().parent
+    candidates.append(pkg_dir / "lib")
+    candidates.append(pkg_dir.parent / "csrc")
+    for cand in candidates:
+        if (cand / "libwarpbit_h4.so").exists() or (cand / "libh4_kernels.so").exists():
+            return cand
+    return pkg_dir / "lib"
+
+
+def _resolve_so(primary: str, legacy: str) -> Path:
+    lib_dir = find_lib_dir()
+    for name in (primary, legacy):
+        p = lib_dir / name
+        if p.exists():
+            return p
+    raise FileNotFoundError(
+        f"WarpBit CUDA library '{primary}' not found in {lib_dir}. "
+        "Run `warpbit build` (or `bash csrc/build.sh`) first."
+    )
+
+
+def get_h4_lib() -> ctypes.CDLL:
+    global _LIB_H4
+    if _LIB_H4 is None:
+        p = os.environ.get("WARPBIT_H4_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_h4.so", "libh4_kernels.so")
+        lib = ctypes.CDLL(str(so_path))
+        lib.launch_h4_fwht128_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_h4_project_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_void_p,
+        ]
+        lib.launch_h4_decode_from_tiled_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_h4_embed_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        _LIB_H4 = lib
+    return _LIB_H4
+
+
+def get_t25_lib() -> ctypes.CDLL:
+    global _LIB_T25
+    if _LIB_T25 is None:
+        p = os.environ.get("WARPBIT_T25_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_t25.so", "libt2p5_ih.so")
+        lib = ctypes.CDLL(str(so_path))
+        lib.launch_t2p5_project_fp16.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 5 + [ctypes.c_void_p]
+        lib.launch_t2p5_decode_rows_fp16.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
+        lib.t2p5_init_b1.argtypes = []
+        lib.t2p5_init_b1()
+        _LIB_T25 = lib
+    return _LIB_T25
+
+
+def get_zc_lib() -> ctypes.CDLL:
+    global _LIB_ZC
+    if _LIB_ZC is None:
+        p = os.environ.get("WARPBIT_ZC_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_zc.so", "libzc_embed.so")
+        lib = ctypes.CDLL(str(so_path))
+        lib.zc_alloc_and_copy_mapped.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        lib.zc_alloc_and_copy_mapped.restype = ctypes.c_void_p
+        lib.launch_zc_embed_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        _LIB_ZC = lib
+    return _LIB_ZC

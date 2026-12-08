@@ -1,0 +1,17 @@
+[
+  {
+    "context_len": 4096,
+    "batch": 1,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 23.81,
+    "per_req_tok_s": 23.81,
+    "step_ms_median": 41.139,
+    "prefill_plus_1_ms": 16608.8,
+    "all_decode_tok_s": [
+      26.83,
+      23.81,
+      23.59
+    ]
+  }
+]

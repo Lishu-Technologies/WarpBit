@@ -1,0 +1,32 @@
+[
+  {
+    "context_len": 4096,
+    "batch": 1,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 15.49,
+    "per_req_tok_s": 15.49,
+    "step_ms_median": 67.058,
+    "prefill_plus_1_ms": 17300.0,
+    "all_decode_tok_s": [
+      15.99,
+      14.91,
+      15.49
+    ]
+  },
+  {
+    "context_len": 4096,
+    "batch": 2,
+    "decode_steps": 64,
+    "kv_cache_dtype": "auto",
+    "decode_tok_s_median": 24.59,
+    "per_req_tok_s": 12.3,
+    "step_ms_median": 81.333,
+    "prefill_plus_1_ms": 33480.7,
+    "all_decode_tok_s": [
+      24.83,
+      24.59,
+      24.23
+    ]
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "name": "Qwen3.5-27B_Original_BF16",
+  "gpu_weights_gib": 50.1,
+  "panel_sha256": "c9e45192fa54d9c17ca8472616bc9ec7d08b47123af005a70af54975166d494e",
+  "elapsed_s": 301.77,
+  "summary": {
+    "technical": {
+      "hits": 2764,
+      "positions": 4096,
+      "nll": 1.377531,
+      "top1_pct": 67.48
+    },
+    "fiction": {
+      "hits": 2049,
+      "positions": 4096,
+      "nll": 2.264277,
+      "top1_pct": 50.02
+    }
+  }
+}
