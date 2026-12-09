@@ -2,15 +2,16 @@
 
 # ⚡ WarpBit
 
-**Ultra-Low-Bit Register-Level CUDA Kernels & Drop-in vLLM Inference Engine**
+**Ultra-Low-Bit Register-Level CUDA Kernels for LLMs (vLLM) & Video DiTs (Diffusers / ComfyUI)**
 
-*Run **Qwen3.5-27B at 24.5 tok/s** on a single **12 GB RTX 3060** (beating unquantized BF16 9B) — or run **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin** with **4.2× KV Cache capacity**.*
+*Run **Wan2.2-T2V-A14B (27B MoE Video DiT)** in just **7.10 GiB peak VRAM** (fits **8–12 GB GPUs**, zero per-block CPU offload), **Qwen3.5-27B at 24.5 tok/s** on a single **12 GB RTX 3060**, and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
 [![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
+[![ComfyUI](https://img.shields.io/badge/ComfyUI-DiT_Node-purple.svg)](#warpbit-dit-video--image-generation)
 
-[**H4 Architecture**](docs/ARCHITECTURE_H4.md) | [**T2.5 Architecture**](docs/ARCHITECTURE_T25.md) | [**Benchmark Methodology**](docs/BENCHMARK_METHODOLOGY.md) | [**Pre-Quantized Models (HF)**](#pre-quantized-checkpoints) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**Video DiT (Wan2.2 27B MoE)**](#warpbit-dit-video--image-generation) | [**H4 Architecture**](docs/ARCHITECTURE_H4.md) | [**T2.5 Architecture**](docs/ARCHITECTURE_T25.md) | [**Pre-Quantized Models (HF)**](#pre-quantized-checkpoints) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -71,6 +72,34 @@ Evaluated on a frozen 8,192-token mixed technical & fiction benchmark panel:
 
 ---
 
+## 🎬 WarpBit-DiT: Video & Image Generation (`Wan2.2-A14B` 27B MoE on 8–12 GB GPUs)
+
+<img src="docs/assets/warpbit_wan22_dit_proof_en.png" alt="Wan2.2-T2V-A14B 27B MoE Live RTX 3060 12GB Output (WarpBit-H4 vs WarpBit-T2.5)" width="100%" />
+
+WarpBit's zero-LUT register-level kernels extend natively to large spatiotemporal **Diffusion Transformers** (**Wan2.2-A14B MoE**, **Wan2.1-14B/1.3B**, **HunyuanVideo**, **LTX-Video**, **FLUX**, **CogVideoX**):
+
+- **Denoising-Trajectory Protection**: Automatically preserves trajectory-sensitive `AdaLN / time_embedder / scale_shift_table / patch_embedding / proj_out` layers in lossless precision (`< 1.7%` of parameters), preventing early-step drift, color shift, and temporal flickering (`0.99990` cosine similarity vs BF16 on H4, `0.99968` on T2.5).
+- **Single Shared Scratch Buffer (`~141 MB`)**: Zero per-layer FP16 dequant spikes and only **+3.9% to +5.1% compute overhead** over ideal FP16 cuBLAS Tensor Core GEMM on Wan 14B large-M shapes (`M=8192..16384`).
+- **One Repo = Diffusers + ComfyUI**: Clone `Lishu-Technologies/WarpBit` straight into `ComfyUI/custom_nodes/WarpBit` to unlock the **`WarpBit DiT Loader`** node immediately.
+
+### Verified `Wan2.2-T2V-A14B` (27B MoE Dual-14B) on Single RTX 3060 12 GB (`832×480×33f`, 20 steps, CFG=2)
+
+| Variant | Per-14B Expert VRAM | Total Disk (28.58B) | Peak Denoise VRAM | Per-Block CPU Offload | Hardware Requirement |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Original FP32 / BF16 | `53.2 / 26.6 GiB` | `106.4 / 53.2 GiB` | **OOM on 12 GB & 24 GB** | Required | A100 / H100 / Dual 4090 |
+| **`WarpBit-H4` (4.125-bit)** | **`7.26 GiB`** | **`14.38 GiB`** | **`9.55 GiB`** | **ZERO** *(100% resident/stage)* | **Single 12 GB GPU (RTX 3060/4070)** |
+| **`WarpBit-T2.5` (2.625-bit)** | **`4.80 GiB`** | **`9.47 GiB`** | **`7.10 GiB`** | **ZERO** *(100% resident/stage)* | **Single 8 GB+ GPU (Laptop 4060/3070!)** |
+
+```bash
+# 1. Stream-quantize any Wan2.2 / Wan2.1 / DiT safetensors (< 3 GiB host RAM, zero mmap!)
+python -m warpbit.dit.quantize --src wan2.2_t2v_high_noise_14B_fp16.safetensors --out ./Wan22-H4/transformer --mode h4
+
+# 2. Run Wan2.2-T2V-A14B (27B MoE) on a single 12 GB GPU
+python examples/run_wan22_a14b_12gb.py --high-ckpt ./Wan22-H4/transformer --low-ckpt ./Wan22-H4/transformer_2
+```
+
+---
+
 ## Installation
 
 Requirements: Linux / WSL2, NVIDIA GPU (`sm_80` / `sm_86` / `sm_89` / `sm_90`), CUDA Toolkit (`nvcc`), PyTorch ≥ 2.3, vLLM ≥ 0.30.
@@ -99,6 +128,8 @@ Ready-to-run self-contained checkpoints on HuggingFace (no local quantization st
 | :--- | :---: | :---: | :---: | :--- |
 | **`Qwen3.5-9B-WarpBit-H4`** | `4.125-bit` H4-G128-GPTQ | `4.59 GiB` | 8 GB–16 GB+ GPUs (high concurrency) | [`Jugan1996/Qwen3.5-9B-WarpBit-H4`](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) |
 | **`Qwen3.5-27B-WarpBit-T2.5`** | `2.5-bit` Bitshift Trellis + Zero-Copy Embed | `8.28 GiB` | Single 12 GB+ GPUs (`24.5 tok/s`) | [`Jugan1996/Qwen3.5-27B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Qwen3.5-27B-WarpBit-T2.5) |
+| **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125-bit` DiT H4 + AdaLN Protection | `7.26 GiB/expert` *(9.55 GiB peak)* | Single 12 GB+ GPUs (zero block offload) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) |
+| **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | `2.625-bit` DiT Trellis + AdaLN Protection | `4.80 GiB/expert` *(7.10 GiB peak)* | Single **8 GB+** GPUs (6× shrink) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) |
 
 ---
 
