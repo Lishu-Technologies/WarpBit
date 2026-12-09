@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpbit"
-version = "0.1.0"
-description = "WarpBit: Ultra-low-bit (2.5-bit Trellis & 4.125-bit Hadamard INT4) zero-LUT register-level CUDA inference kernels and vLLM plugin."
+version = "0.2.0"
+description = "WarpBit: Ultra-low-bit (2.5-bit Trellis & 4.125-bit Hadamard INT4) zero-LUT register-level CUDA inference kernels for LLMs (vLLM) and Video DiTs (Wan2.2/Diffusers/ComfyUI)."
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
 authors = [
   { name = "WarpBit Team" },
 ]
-keywords = ["llm", "quantization", "cuda", "vllm", "inference", "trellis", "hadamard", "4bit", "2.5bit"]
+keywords = ["llm", "dit", "video-generation", "wan2.2", "comfyui", "diffusers", "quantization", "cuda", "vllm", "trellis", "hadamard", "4bit", "2.5bit"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vllm = ["vllm>=0.30"]
+dit = ["diffusers>=0.35", "accelerate>=1.0", "transformers>=4.45", "imageio", "imageio-ffmpeg"]
 quant = ["transformers>=4.45", "datasets>=2.18", "tqdm>=4.66"]
 
 [project.scripts]

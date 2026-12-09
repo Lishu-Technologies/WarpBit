@@ -1,0 +1,219 @@
+"""Zero-Spike Meta-Device Loader for WarpBit-DiT checkpoints (Diffusers & ComfyUI)."""
+
+from __future__ import annotations
+
+import gc
+import json
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+
+from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear
+from .quantize import StreamingSafetensorsReader
+
+
+def _set_submodule(root: nn.Module, dotted_name: str, new_module: nn.Module) -> None:
+    parts = dotted_name.split(".")
+    parent = root
+    for p in parts[:-1]:
+        parent = getattr(parent, p)
+    setattr(parent, parts[-1], new_module)
+
+
+def _get_submodule(root: nn.Module, dotted_name: str) -> nn.Module:
+    cur = root
+    for p in dotted_name.split("."):
+        cur = getattr(cur, p)
+    return cur
+
+
+def _infer_quantized_modules(weight_map: dict[str, str], mode: str) -> set[str]:
+    suffix = ".h4_qt" if mode == "h4" else ".t25_u4"
+    return {k[: -len(suffix)] for k in weight_map if k.endswith(suffix)}
+
+
+def patch_dit_module_from_safetensors(
+    model: nn.Module,
+    ckpt_dir: str | Path,
+    device: str | torch.device = "cuda",
+    raw_dtype: torch.dtype = torch.bfloat16,
+    key_remap: dict[str, str] | None = None,
+) -> dict:
+    """Replace quantized nn.Linear layers on `model` (even if initialized on meta device!)
+    with WarpBitH4DiTLinear / WarpBitT25DiTLinear and stream weights directly onto `device`.
+
+    Peak host RAM during loading is near zero; peak VRAM is strictly the quantized footprint!
+    """
+    ckpt = Path(ckpt_dir)
+    meta = json.loads((ckpt / "warpbit_dit_meta.json").read_text(encoding="utf-8"))
+    mode = meta["mode"]
+    weight_map: dict[str, str] = meta["weight_map"]
+    shards = meta["shards"]
+
+    # Build optional remapped view (e.g. ComfyUI key prefix -> Diffusers key prefix)
+    def map_key(k: str) -> str:
+        if key_remap is None:
+            return k
+        return key_remap.get(k, k)
+
+    q_prefixes = _infer_quantized_modules(weight_map, mode)
+
+    # Step 1: Identify all quantized linear layers and swap nn.Linear -> WarpBit*DiTLinear on target device
+    # We inspect shapes lazily per shard so we don't allocate meta bloat.
+    swapped: set[str] = set()
+    by_shard: dict[str, list[str]] = {}
+    for k, sh in weight_map.items():
+        by_shard.setdefault(sh, []).append(k)
+
+    # Check which quantized modules have biases
+    has_bias_set = {
+        k[: -len(".bias")]
+        for k in weight_map
+        if k.endswith(".bias") and k[: -len(".bias")] in q_prefixes
+    }
+
+    # Materialize any remaining non-quantized parameters/buffers that are still on meta device
+    target_device = torch.device(device)
+    loaded_raw_keys: set[str] = set()
+
+    for sh in shards:
+        keys = by_shard.get(sh, [])
+        with StreamingSafetensorsReader(ckpt / sh) as f:
+            # First pass in shard: instantiate quantized modules for any scales/qt present
+            for k in keys:
+                mk = map_key(k)
+                if mode == "h4" and k.endswith(".h4_s"):
+                    prefix = k[: -len(".h4_s")]
+                    mprefix = map_key(prefix)
+                    if mprefix not in swapped:
+                        s_t = f.get_tensor(k)
+                        rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
+                        in_f = groups * 128
+                        mod = WarpBitH4DiTLinear(
+                            in_features=in_f,
+                            out_features=rows,
+                            has_bias=(prefix in has_bias_set),
+                            device=target_device,
+                        )
+                        _set_submodule(model, mprefix, mod)
+                        swapped.add(mprefix)
+                elif mode == "t25" and k.endswith(".t25_s"):
+                    prefix = k[: -len(".t25_s")]
+                    mprefix = map_key(prefix)
+                    if mprefix not in swapped:
+                        s_t = f.get_tensor(k)
+                        rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
+                        in_f = groups * 128
+                        mod = WarpBitT25DiTLinear(
+                            in_features=in_f,
+                            out_features=rows,
+                            has_bias=(prefix in has_bias_set),
+                            device=target_device,
+                        )
+                        _set_submodule(model, mprefix, mod)
+                        swapped.add(mprefix)
+
+            # Second pass in shard: load all tensors directly to target_device
+            for k in keys:
+                t = f.get_tensor(k)
+                # Quantized buffer?
+                handled = False
+                for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s"):
+                    if k.endswith(suf):
+                        prefix = k[: -len(suf)]
+                        mprefix = map_key(prefix)
+                        buf_name = suf[1:]
+                        mod = _get_submodule(model, mprefix)
+                        getattr(mod, buf_name).copy_(t.to(target_device, non_blocking=True))
+                        handled = True
+                        break
+                if handled:
+                    continue
+
+                # Bias belonging to a quantized linear?
+                if k.endswith(".bias") and k[: -len(".bias")] in q_prefixes:
+                    mprefix = map_key(k[: -len(".bias")])
+                    mod = _get_submodule(model, mprefix)
+                    mod.bias.copy_(t.to(device=target_device, dtype=torch.float16, non_blocking=True))
+                    continue
+
+                # Protected raw parameter or buffer
+                mk = map_key(k)
+                parts = mk.split(".")
+                mod = _get_submodule(model, ".".join(parts[:-1])) if len(parts) > 1 else model
+                attr = parts[-1]
+                # Preserve fp32 for numerically sensitive modules (e.g. Wan's _keep_in_fp32_modules)
+                keep_fp32_names = getattr(model, "_keep_in_fp32_modules", ()) or ()
+                is_keep_fp32 = any(kn in mk for kn in keep_fp32_names)
+                if t.is_floating_point() and is_keep_fp32:
+                    t_dev = t.to(device=target_device, dtype=torch.float32)
+                elif t.is_floating_point() and t.ndim >= 2:
+                    t_dev = t.to(device=target_device, dtype=raw_dtype)
+                elif t.is_floating_point():
+                    t_dev = t.to(device=target_device, dtype=raw_dtype if t.dtype != torch.float32 else torch.float32)
+                else:
+                    t_dev = t.to(device=target_device)
+
+                if attr in mod._parameters:
+                    mod._parameters[attr] = nn.Parameter(t_dev, requires_grad=False)
+                elif attr in mod._buffers:
+                    mod._buffers[attr] = t_dev
+                else:
+                    setattr(mod, attr, nn.Parameter(t_dev, requires_grad=False))
+                loaded_raw_keys.add(mk)
+
+        gc.collect()
+
+    # Re-materialize & move non-persistent buffers (e.g. WanRotaryPosEmbed freqs) to target_device!
+    if hasattr(model, "rope"):
+        # Recompute exact RoPE frequency tables if any buffer was created on meta/cpu
+        rope_mod = model.rope
+        has_meta = any(b.device.type == "meta" for b in rope_mod.buffers())
+        if has_meta:
+            rope_cls = type(rope_mod)
+            new_rope = rope_cls(
+                rope_mod.attention_head_dim,
+                rope_mod.patch_size,
+                rope_mod.max_seq_len,
+            ).to(device=target_device)
+            model.rope = new_rope
+        else:
+            model.rope = rope_mod.to(device=target_device)
+
+    for name, buf in list(model.named_buffers()):
+        if buf.device.type == "meta":
+            parts = name.split(".")
+            mod = _get_submodule(model, ".".join(parts[:-1])) if len(parts) > 1 else model
+            mod._buffers[parts[-1]] = torch.zeros(buf.shape, dtype=buf.dtype, device=target_device)
+        elif buf.device != target_device:
+            parts = name.split(".")
+            mod = _get_submodule(model, ".".join(parts[:-1])) if len(parts) > 1 else model
+            mod._buffers[parts[-1]] = buf.to(device=target_device)
+
+    torch.cuda.synchronize()
+    return {
+        "mode": mode,
+        "swapped_linears": len(swapped),
+        "loaded_protected_tensors": len(loaded_raw_keys),
+        "allocated_gib": round(torch.cuda.memory_allocated(target_device) / 1024**3, 3),
+    }
+
+
+def load_warpbit_dit_into_module(
+    model_cls: type[nn.Module],
+    ckpt_dir: str | Path,
+    device: str | torch.device = "cuda",
+    raw_dtype: torch.dtype = torch.bfloat16,
+    config_dir: str | Path | None = None,
+) -> tuple[nn.Module, dict]:
+    """Instantiate a Diffusers DiT model on meta device (0 RAM) and load WarpBit-DiT weights onto GPU."""
+    from accelerate import init_empty_weights
+
+    cfg_path = Path(config_dir) if config_dir is not None else Path(ckpt_dir)
+    config = model_cls.load_config(str(cfg_path))
+    with init_empty_weights():
+        model = model_cls.from_config(config)
+    info = patch_dit_module_from_safetensors(model, ckpt_dir, device=device, raw_dtype=raw_dtype)
+    model.eval()
+    return model, info
