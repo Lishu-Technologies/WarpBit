@@ -101,11 +101,15 @@ def clear_dit_scratch() -> None:
 
 
 def _prep_fp16_with_guard(x_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Convert activations to contiguous FP16 with automatic dynamic-range rescaling if needed."""
+    """Convert activations to contiguous FP16 with automatic dynamic-range rescaling.
+
+    Caps input max-abs at 16.0 before FP16 FWHT + GEMM so even deep BF16 MMDiT layers
+    (e.g. HunyuanVideo/FLUX text MLP spikes >400) never overflow FP16's 65504 output ceiling!
+    """
     if x_2d.dtype == torch.float16:
         return x_2d.contiguous(), None
     amax = x_2d.abs().amax()
-    scale = torch.where(amax > 4096.0, amax / 2048.0, torch.ones_like(amax))
+    scale = torch.where(amax > 16.0, amax / 16.0, torch.ones_like(amax))
     x_f16 = (x_2d / scale).to(torch.float16).contiguous()
     return x_f16, scale
 
