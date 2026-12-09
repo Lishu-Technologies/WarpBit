@@ -10,7 +10,11 @@
 [![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
 
-[**H4 Architecture**](docs/ARCHITECTURE_H4.md) | [**T2.5 Architecture**](docs/ARCHITECTURE_T25.md) | [**Benchmark Methodology**](docs/BENCHMARK_METHODOLOGY.md) | [**Pre-Quantized Models (HF)**](#pre-quantized-checkpoints)
+[**H4 Architecture**](docs/ARCHITECTURE_H4.md) | [**T2.5 Architecture**](docs/ARCHITECTURE_T25.md) | [**Benchmark Methodology**](docs/BENCHMARK_METHODOLOGY.md) | [**Pre-Quantized Models (HF)**](#pre-quantized-checkpoints) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+
+<br>
+
+<img src="docs/assets/warpbit_benchmark_en.png" alt="WarpBit Verified RTX 3060 12 GB Benchmark Overview" width="100%" />
 
 </div>
 
@@ -156,7 +160,9 @@ Need **on-premise IP protection for proprietary fine-tuned weights** or **custom
 - **🔒 WarpBit Vault (Closed-Source Commercial SDK):** Keeps model weights and FP16 scales **100% encrypted in disk & GPU VRAM** (`8.0000 b/B` Shannon entropy, `49.33%` 1-bit key avalanche) and decrypts transiently inside **GPU SM registers for ~2 ns** directly into Tensor Core `mma.f16` — **zero plaintext ever written back to VRAM, `max_err = 0.0` bitwise exact**, and **still faster + 39% smaller than plaintext official vLLM AWQ-Marlin**.
 - **⚙️ Custom Model Compression & GPU Optimization:** Turnkey `H4` / `T2.5` quantization, accuracy calibration, and custom CUDA kernel tuning for **RTX 4090 (`sm_89`), L20, L40S, A100, and H100 (`sm_90`)** production deployments.
 
-For commercial licensing, WarpBit Vault PoC trial keys, or custom optimization inquiries, open an issue or reach out via the contact channels in the repository profile.
+For commercial licensing (AGPL-free), **WarpBit Vault** 7-day black-box PoC trial keys, or custom model/GPU optimization inquiries:
+- **Email**: [founder@lishudijun.com](mailto:founder@lishudijun.com)
+- **WeChat**: `MG31t96`
 
 ---
 
