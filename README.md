@@ -4,7 +4,7 @@
 
 **Ultra-Low-Bit Register-Level CUDA Kernels for LLMs (vLLM) & Video DiTs (Diffusers / ComfyUI)**
 
-*Run **Wan2.2-T2V-A14B (27B MoE Video DiT)** in just **7.10 GiB peak VRAM** (fits **8–12 GB GPUs**, zero per-block CPU offload), **Qwen3.5-27B at 24.5 tok/s** on a single **12 GB RTX 3060**, and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
+*Run **Wan2.2-T2V-A14B (27B MoE)** in **7.10 GiB peak VRAM**, **Lightricks LTX-2 19B (Native Audio+Video)** in **10.80 GiB peak VRAM**, **Tencent HunyuanVideo-13B** in **8.90 GiB peak VRAM** (all zero per-block CPU offload on a single **12 GB RTX 3060**), **Qwen3.5-27B at 24.5 tok/s**, and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
 [![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
@@ -72,30 +72,38 @@ Evaluated on a frozen 8,192-token mixed technical & fiction benchmark panel:
 
 ---
 
-## 🎬 WarpBit-DiT: Video & Image Generation (`Wan2.2-A14B` 27B MoE on 8–12 GB GPUs)
+## 🎬 WarpBit-DiT: Video & Audio+Video Generation (Wan2.2 27B / LTX-2 19B / HunyuanVideo-13B on 8–12 GB GPUs)
 
 <img src="docs/assets/warpbit_wan22_dit_proof_en.png" alt="Wan2.2-T2V-A14B 27B MoE Live RTX 3060 12GB Output (WarpBit-H4 vs WarpBit-T2.5)" width="100%" />
 
-WarpBit's zero-LUT register-level kernels extend natively to large spatiotemporal **Diffusion Transformers** (**Wan2.2-A14B MoE**, **Wan2.1-14B/1.3B**, **HunyuanVideo**, **LTX-Video**, **FLUX**, **CogVideoX**):
+<br>
 
-- **Denoising-Trajectory Protection**: Automatically preserves trajectory-sensitive `AdaLN / time_embedder / scale_shift_table / patch_embedding / proj_out` layers in lossless precision (`< 1.7%` of parameters), preventing early-step drift, color shift, and temporal flickering (`0.99990` cosine similarity vs BF16 on H4, `0.99968` on T2.5).
+<img src="docs/assets/warpbit_wave2_ltx2_hunyuan_proof_en.png" alt="LTX-2 19B Native Audio+Video and HunyuanVideo-13B Live RTX 3060 12GB Proof" width="100%" />
+
+WarpBit's zero-LUT register-level kernels extend natively to large spatiotemporal **Diffusion Transformers** (**Wan2.2-A14B MoE**, **Lightricks LTX-2 19B Audio+Video**, **Tencent HunyuanVideo-13B**, **Wan2.1-14B**, **FLUX**, **CogVideoX**):
+
+- **Denoising-Trajectory Protection + BF16 Dynamic-Range Guard**: Automatically preserves trajectory-sensitive `AdaLN / time_embedder / scale_shift_table / patch_embedding / proj_out` layers in lossless precision (`< 2.9%` of parameters) and dynamically caps BF16 activation spikes before FP16 Tensor Core GEMMs, eliminating deep-layer MMDiT overflow (`NaN`-free across all 60 HunyuanVideo blocks!).
 - **Single Shared Scratch Buffer (`~141 MB`)**: Zero per-layer FP16 dequant spikes and only **+3.9% to +5.1% compute overhead** over ideal FP16 cuBLAS Tensor Core GEMM on Wan 14B large-M shapes (`M=8192..16384`).
-- **One Repo = Diffusers + ComfyUI**: Clone `Lishu-Technologies/WarpBit` straight into `ComfyUI/custom_nodes/WarpBit` to unlock the **`WarpBit DiT Loader`** node immediately.
+- **One Repo = Diffusers + Zero-Compile Windows ComfyUI**: Clone `Lishu-Technologies/WarpBit` straight into `ComfyUI/custom_nodes/WarpBit` (includes bit-exact Pure-PyTorch GPU fallback for Windows users with zero `nvcc`/Visual Studio required!) to unlock **`WarpBit DiT Loader`** for **Wan2.2**, **LTX-2 19B**, and **HunyuanVideo-13B**.
 
-### Verified `Wan2.2-T2V-A14B` (27B MoE Dual-14B) on Single RTX 3060 12 GB (`832×480×33f`, 20 steps, CFG=2)
+### Verified Single RTX 3060 12 GB Video DiT Matrix (Zero Per-Block CPU Offload!)
 
-| Variant | Per-14B Expert VRAM | Total Disk (28.58B) | Peak Denoise VRAM | Per-Block CPU Offload | Hardware Requirement |
+| Model & Architecture | Original BF16 | WarpBit Variant | GPU Weights | Peak Denoise VRAM | Target Hardware |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| Original FP32 / BF16 | `53.2 / 26.6 GiB` | `106.4 / 53.2 GiB` | **OOM on 12 GB & 24 GB** | Required | A100 / H100 / Dual 4090 |
-| **`WarpBit-H4` (4.125-bit)** | **`7.26 GiB`** | **`14.38 GiB`** | **`9.55 GiB`** | **ZERO** *(100% resident/stage)* | **Single 12 GB GPU (RTX 3060/4070)** |
-| **`WarpBit-T2.5` (2.625-bit)** | **`4.80 GiB`** | **`9.47 GiB`** | **`7.10 GiB`** | **ZERO** *(100% resident/stage)* | **Single 8 GB+ GPU (Laptop 4060/3070!)** |
+| **`Wan2.2-T2V-A14B`** *(27B MoE Dual-14B)* | `53.2 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`7.26 GiB/expert`** | **`9.55 GiB`** | **Single 12 GB GPU** |
+| **`Wan2.2-T2V-A14B`** *(27B MoE Dual-14B)* | `53.2 GiB` | **`WarpBit-T2.5`** *(2.625-bit)* | **`4.80 GiB/expert`** | **`7.10 GiB`** | **Single 8 GB+ GPU** *(6× shrink!)* |
+| **`Lightricks LTX-2 19B`** *(Native Audio+Video)* | `37.76 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`9.50 GiB`** | **`10.80 GiB`** | **Single 12 GB GPU** *(+ 24kHz Stereo Audio!)* |
+| **`Tencent HunyuanVideo-13B`** *(MMDiT)* | `25.64 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`6.71 GiB`** | **`8.90 GiB`** | **Single 12 GB GPU** *(3.1 GiB spare!)* |
+| `LTX-2 19B` / `HunyuanVideo-13B` *(Exp.)* | `37.8 / 25.6 GiB` | `WarpBit-T2.5` *(2.625-bit)* | `6.25 / 4.58 GiB` | `7.56 / 6.76 GiB` | 8 GB Experimental / Edge Research |
 
 ```bash
-# 1. Stream-quantize any Wan2.2 / Wan2.1 / DiT safetensors (< 3 GiB host RAM, zero mmap!)
-python -m warpbit.dit.quantize --src wan2.2_t2v_high_noise_14B_fp16.safetensors --out ./Wan22-H4/transformer --mode h4
+# 1. Stream-quantize any Wan2.2 / LTX-2 / HunyuanVideo safetensors (< 3 GiB host RAM, zero mmap!)
+python -m warpbit.dit.quantize --src hunyuan_video_t2v_720p_bf16.safetensors --out ./Hunyuan13B-H4/transformer --mode h4
 
-# 2. Run Wan2.2-T2V-A14B (27B MoE) on a single 12 GB GPU
+# 2. Run flagship Video DiTs on a single 12 GB RTX 3060 (zero CPU block offload!)
 python examples/run_wan22_a14b_12gb.py --high-ckpt ./Wan22-H4/transformer --low-ckpt ./Wan22-H4/transformer_2
+python examples/run_ltx2_19b_12gb.py --dit-ckpt ./LTX2-H4/transformer
+python examples/run_hunyuan13b_12gb.py --dit-ckpt ./Hunyuan13B-H4/transformer
 ```
 
 ---
@@ -130,6 +138,10 @@ Ready-to-run self-contained checkpoints on HuggingFace (no local quantization st
 | **`Qwen3.5-27B-WarpBit-T2.5`** | `2.5-bit` Bitshift Trellis + Zero-Copy Embed | `8.28 GiB` | Single 12 GB+ GPUs (`24.5 tok/s`) | [`Jugan1996/Qwen3.5-27B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Qwen3.5-27B-WarpBit-T2.5) |
 | **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125-bit` DiT H4 + AdaLN Protection | `7.26 GiB/expert` *(9.55 GiB peak)* | Single 12 GB+ GPUs (zero block offload) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) |
 | **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | `2.625-bit` DiT Trellis + AdaLN Protection | `4.80 GiB/expert` *(7.10 GiB peak)* | Single **8 GB+** GPUs (6× shrink) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) |
+| **`LTX-2-19B-WarpBit-H4`** | `4.125-bit` Audio+Video Joint DiT | `9.50 GiB` *(10.80 GiB peak)* | Single 12 GB+ GPUs (+ 24kHz Stereo Audio) | [`Jugan1996/LTX-2-19B-WarpBit-H4`](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) |
+| **`LTX-2-19B-WarpBit-T2.5`** | `2.625-bit` Audio+Video Joint DiT *(Exp.)* | `6.25 GiB` *(7.56 GiB peak)* | Single 8 GB+ GPUs (6× shrink) | [`Jugan1996/LTX-2-19B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) |
+| **`HunyuanVideo-13B-WarpBit-H4`** | `4.125-bit` MMDiT H4 | `6.71 GiB` *(8.90 GiB peak)* | Single 12 GB+ GPUs (3.1 GiB spare) | [`Jugan1996/HunyuanVideo-13B-WarpBit-H4`](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) |
+| **`HunyuanVideo-13B-WarpBit-T2.5`** | `2.625-bit` MMDiT Trellis *(Exp.)* | `4.58 GiB` *(6.76 GiB peak)* | Single 6–8 GB+ GPUs (5.7× shrink) | [`Jugan1996/HunyuanVideo-13B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) |
 
 ---
 

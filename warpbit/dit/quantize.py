@@ -86,25 +86,34 @@ class StreamingSafetensorsReader:
 # Substrings identifying trajectory-sensitive DiT layers that MUST remain high-precision (FP16/BF16)
 DEFAULT_PROTECT_PATTERNS = (
     "time_embedding",
+    "time_embed",
     "time_projection",
     "time_in",
     "time_text_embed",
     "condition_embedder",
     "text_embedding",
+    "caption_projection",
+    "context_embedder",
+    "x_embedder",
     "txt_in",
     "img_in",
     "vector_in",
+    "proj_in",
     "patch_embedding",
     "patch_embed",
     "pos_embed",
     "adaln",
     "modulation",
     "scale_shift",
-    "proj_out",
+    "norm_out",
     "final_layer",
     "head",
-    "norm",
     "vace_patch_embedding",
+)
+
+# Exact top-level / terminal output heads (so MMDiT single_transformer_blocks.*.proj_out stays quantized!)
+EXACT_PROTECT_SUFFIXES = (
+    "proj_out.weight",
 )
 
 WAN_COMFY_TO_DIFFUSERS_RULES = (
@@ -144,6 +153,142 @@ def remap_wan_comfy_to_diffusers(key: str) -> str:
         out = out.replace(old, new)
     return out
 
+
+def remap_hunyuan_comfy_to_diffusers(raw_key: str, tensor: torch.Tensor) -> list[tuple[str, torch.Tensor]]:
+    """Streaming single-tensor remapper for ComfyUI / Tencent HunyuanVideo-13B -> Diffusers HunyuanVideoTransformer3DModel.
+
+    Handles both Comfy-Org/HunyuanVideo_repackaged (`model.model.double_blocks.*.img_attn.qkv`)
+    and Tencent native (`double_blocks.*.img_attn_qkv`) naming with O(1) RAM!
+    """
+    k = raw_key
+    for pref in ("model.model.", "model.diffusion_model.", "diffusion_model."):
+        if k.startswith(pref):
+            k = k[len(pref) :]
+            break
+
+    # Normalize Comfy-Org naming variants into canonical HunyuanVideo naming
+    k = k.replace(".img_attn.qkv.", ".img_attn_qkv.")
+    k = k.replace(".img_attn.proj.", ".img_attn_proj.")
+    k = k.replace(".img_attn.norm.query_norm.scale", ".img_attn_q_norm.weight")
+    k = k.replace(".img_attn.norm.key_norm.scale", ".img_attn_k_norm.weight")
+    k = k.replace(".txt_attn.qkv.", ".txt_attn_qkv.")
+    k = k.replace(".txt_attn.proj.", ".txt_attn_proj.")
+    k = k.replace(".txt_attn.norm.query_norm.scale", ".txt_attn_q_norm.weight")
+    k = k.replace(".txt_attn.norm.key_norm.scale", ".txt_attn_k_norm.weight")
+    k = k.replace(".img_mlp.0.", ".img_mlp.fc1.")
+    k = k.replace(".img_mlp.2.", ".img_mlp.fc2.")
+    k = k.replace(".txt_mlp.0.", ".txt_mlp.fc1.")
+    k = k.replace(".txt_mlp.2.", ".txt_mlp.fc2.")
+    k = k.replace(".img_mod.lin.", ".img_mod.linear.")
+    k = k.replace(".txt_mod.lin.", ".txt_mod.linear.")
+    k = k.replace(".modulation.lin.", ".modulation.linear.")
+    k = k.replace(".norm.query_norm.scale", ".attn.norm_q.weight")
+    k = k.replace(".norm.key_norm.scale", ".attn.norm_k.weight")
+    k = k.replace(".self_attn.qkv.", ".self_attn_qkv.")
+    k = k.replace(".self_attn.proj.", ".self_attn_proj.")
+    if k.startswith("txt_in."):
+        k = k.replace(".mlp.0.", ".mlp.fc1.").replace(".mlp.2.", ".mlp.fc2.")
+        k = k.replace("t_embedder.in_layer.", "t_embedder.mlp.0.")
+        k = k.replace("t_embedder.out_layer.", "t_embedder.mlp.2.")
+
+    # 1. Global embedders & final layer
+    if k.startswith("img_in."):
+        return [(k.replace("img_in.", "x_embedder.", 1), tensor)]
+    if k.startswith("time_in.in_layer."):
+        return [(k.replace("time_in.in_layer.", "time_text_embed.timestep_embedder.linear_1.", 1), tensor)]
+    if k.startswith("time_in.out_layer."):
+        return [(k.replace("time_in.out_layer.", "time_text_embed.timestep_embedder.linear_2.", 1), tensor)]
+    if k.startswith("guidance_in.in_layer."):
+        return [(k.replace("guidance_in.in_layer.", "time_text_embed.guidance_embedder.linear_1.", 1), tensor)]
+    if k.startswith("guidance_in.out_layer."):
+        return [(k.replace("guidance_in.out_layer.", "time_text_embed.guidance_embedder.linear_2.", 1), tensor)]
+    if k.startswith("vector_in.in_layer."):
+        return [(k.replace("vector_in.in_layer.", "time_text_embed.text_embedder.linear_1.", 1), tensor)]
+    if k.startswith("vector_in.out_layer."):
+        return [(k.replace("vector_in.out_layer.", "time_text_embed.text_embedder.linear_2.", 1), tensor)]
+    if k.startswith("final_layer.adaLN_modulation.1."):
+        shift, scale = tensor.chunk(2, dim=0)
+        swapped = torch.cat([scale, shift], dim=0).contiguous()
+        return [(k.replace("final_layer.adaLN_modulation.1.", "norm_out.linear.", 1), swapped)]
+    if k.startswith("final_layer.linear."):
+        return [(k.replace("final_layer.linear.", "proj_out.", 1), tensor)]
+    if k.startswith("final_layer.norm_final."):
+        return [(k.replace("final_layer.norm_final.", "norm_out.norm.", 1), tensor)]
+
+    # 2. Text context embedder & token refiner
+    if k.startswith("txt_in."):
+        nk = k.replace("txt_in.", "context_embedder.", 1)
+        nk = nk.replace("input_embedder.", "proj_in.")
+        nk = nk.replace("t_embedder.mlp.0.", "time_text_embed.timestep_embedder.linear_1.")
+        nk = nk.replace("t_embedder.mlp.2.", "time_text_embed.timestep_embedder.linear_2.")
+        nk = nk.replace("c_embedder.in_layer.", "time_text_embed.text_embedder.linear_1.")
+        nk = nk.replace("c_embedder.out_layer.", "time_text_embed.text_embedder.linear_2.")
+        nk = nk.replace("individual_token_refiner.blocks.", "token_refiner.refiner_blocks.")
+        nk = nk.replace("adaLN_modulation.1.", "norm_out.linear.")
+        nk = nk.replace("self_attn_proj.", "attn.to_out.0.")
+        nk = nk.replace(".mlp.fc1.", ".ff.net.0.proj.")
+        nk = nk.replace(".mlp.fc2.", ".ff.net.2.")
+        if "self_attn_qkv." in nk:
+            q, kk, v = tensor.chunk(3, dim=0)
+            return [
+                (nk.replace("self_attn_qkv.", "attn.to_q."), q.contiguous()),
+                (nk.replace("self_attn_qkv.", "attn.to_k."), kk.contiguous()),
+                (nk.replace("self_attn_qkv.", "attn.to_v."), v.contiguous()),
+            ]
+        return [(nk, tensor)]
+
+    # 3. Double blocks (transformer_blocks)
+    if k.startswith("double_blocks."):
+        nk = k.replace("double_blocks.", "transformer_blocks.", 1)
+        if ".img_attn_qkv." in nk:
+            q, kk, v = tensor.chunk(3, dim=0)
+            return [
+                (nk.replace(".img_attn_qkv.", ".attn.to_q."), q.contiguous()),
+                (nk.replace(".img_attn_qkv.", ".attn.to_k."), kk.contiguous()),
+                (nk.replace(".img_attn_qkv.", ".attn.to_v."), v.contiguous()),
+            ]
+        if ".txt_attn_qkv." in nk:
+            q, kk, v = tensor.chunk(3, dim=0)
+            return [
+                (nk.replace(".txt_attn_qkv.", ".attn.add_q_proj."), q.contiguous()),
+                (nk.replace(".txt_attn_qkv.", ".attn.add_k_proj."), kk.contiguous()),
+                (nk.replace(".txt_attn_qkv.", ".attn.add_v_proj."), v.contiguous()),
+            ]
+        nk = nk.replace(".img_attn_proj.", ".attn.to_out.0.")
+        nk = nk.replace(".img_attn_q_norm.", ".attn.norm_q.")
+        nk = nk.replace(".img_attn_k_norm.", ".attn.norm_k.")
+        nk = nk.replace(".txt_attn_proj.", ".attn.to_add_out.")
+        nk = nk.replace(".txt_attn_q_norm.", ".attn.norm_added_q.")
+        nk = nk.replace(".txt_attn_k_norm.", ".attn.norm_added_k.")
+        nk = nk.replace(".img_mlp.fc1.", ".ff.net.0.proj.")
+        nk = nk.replace(".img_mlp.fc2.", ".ff.net.2.")
+        nk = nk.replace(".txt_mlp.fc1.", ".ff_context.net.0.proj.")
+        nk = nk.replace(".txt_mlp.fc2.", ".ff_context.net.2.")
+        nk = nk.replace(".img_mod.linear.", ".norm1.linear.")
+        nk = nk.replace(".txt_mod.linear.", ".norm1_context.linear.")
+        return [(nk, tensor)]
+
+    # 4. Single blocks (single_transformer_blocks)
+    if k.startswith("single_blocks."):
+        nk = k.replace("single_blocks.", "single_transformer_blocks.", 1)
+        if ".linear1." in nk:
+            # Split [3*dim + mlp_dim] = [3072, 3072, 3072, 12288]
+            d_total = int(tensor.shape[0])
+            # Standard HunyuanVideo: hidden=3072, mlp=12288 -> 7*hidden = 21504
+            hidden = d_total // 7
+            q, kk, v, mlp = torch.split(tensor, [hidden, hidden, hidden, d_total - 3 * hidden], dim=0)
+            return [
+                (nk.replace(".linear1.", ".attn.to_q."), q.contiguous()),
+                (nk.replace(".linear1.", ".attn.to_k."), kk.contiguous()),
+                (nk.replace(".linear1.", ".attn.to_v."), v.contiguous()),
+                (nk.replace(".linear1.", ".proj_mlp."), mlp.contiguous()),
+            ]
+        nk = nk.replace(".linear2.", ".proj_out.")
+        nk = nk.replace(".modulation.linear.", ".norm.linear.")
+        return [(nk, tensor)]
+
+    return [(k, tensor)]
+
 IH_STD = 9.219544457292887
 _H128_CACHE: dict[str, torch.Tensor] = {}
 
@@ -170,6 +315,8 @@ def should_quantize_dit_weight(
     if rows < 256 or k < k_div or (rows % 16 != 0) or (k % k_div != 0):
         return False
     lname = name.lower()
+    if lname in EXACT_PROTECT_SUFFIXES:
+        return False
     for pat in protect_patterns:
         if pat in lname:
             return False
@@ -323,14 +470,20 @@ def quantize_dit_checkpoint(
     files = discover_source_files(src)
     t0 = time.perf_counter()
 
-    # Auto-detect ComfyUI/native Wan key naming vs Diffusers naming
+    # Auto-detect ComfyUI/native Wan or HunyuanVideo key naming vs Diffusers naming
     do_wan_remap = False
+    do_hy_remap = False
     if key_format == "wan_comfy_to_diffusers":
         do_wan_remap = True
+    elif key_format == "hunyuan_comfy_to_diffusers":
+        do_hy_remap = True
     elif key_format == "auto":
         with StreamingSafetensorsReader(files[0]) as f0:
-            sample_keys = list(f0.keys())[:40]
-            if any("self_attn." in k or "cross_attn." in k or "model.diffusion_model." in k for k in sample_keys):
+            sample_keys = list(f0.keys())[:60]
+            if any("double_blocks." in k or "single_blocks." in k for k in sample_keys):
+                do_hy_remap = True
+                print("  [Auto-Detect] Native HunyuanVideo/ComfyUI key layout detected -> streaming remap to Diffusers keys!", flush=True)
+            elif any("self_attn." in k or "cross_attn." in k or "model.diffusion_model." in k for k in sample_keys):
                 do_wan_remap = True
                 print("  [Auto-Detect] Native Wan/ComfyUI key layout detected -> streaming remap to Diffusers keys!", flush=True)
 
@@ -370,55 +523,63 @@ def quantize_dit_checkpoint(
         with StreamingSafetensorsReader(fpath) as f:
             keys = sorted(f.keys())
             for ki, raw_name in enumerate(keys):
-                name = remap_wan_comfy_to_diffusers(raw_name) if do_wan_remap else raw_name
-                t = f.get_tensor(raw_name)
-                n_params = t.numel()
-                total_orig_params += n_params
-
-                if should_quantize_dit_weight(name, tuple(t.shape), mode=mode):
-                    prefix = name[: -len(".weight")]
-                    if mode == "h4":
-                        qt, sc, rmse = quantize_tensor_h4(t)
-                        cur_tensors[f"{prefix}.h4_qt"] = qt
-                        cur_tensors[f"{prefix}.h4_s"] = sc
-                        b = qt.numel() * qt.element_size() + sc.numel() * sc.element_size()
-                    else:
-                        u4, u1, sc, rmse = quantize_tensor_t25(t)
-                        cur_tensors[f"{prefix}.t25_u4"] = u4
-                        cur_tensors[f"{prefix}.t25_u1"] = u1
-                        cur_tensors[f"{prefix}.t25_s"] = sc
-                        b = (
-                            u4.numel() * u4.element_size()
-                            + u1.numel() * u1.element_size()
-                            + sc.numel() * sc.element_size()
-                        )
-                    cur_bytes += b
-                    total_out_bytes += b
-                    total_quant_params += n_params
-                    rmse_weighted_sum += rmse * n_params
-                    quant_count += 1
-                    layer_stats.append({"name": prefix, "shape": list(t.shape), "rmse_pct": round(rmse * 100.0, 3)})
-                    if quant_count % 40 == 0:
-                        elapsed = time.perf_counter() - t0
-                        print(
-                            f"  Quantized {quant_count} linears | latest={prefix} {tuple(t.shape)} "
-                            f"rmse={rmse*100:.2f}% | elapsed={elapsed:.1f}s",
-                            flush=True,
-                        )
+                t_raw = f.get_tensor(raw_name)
+                if do_hy_remap:
+                    mapped_items = remap_hunyuan_comfy_to_diffusers(raw_name, t_raw)
+                elif do_wan_remap:
+                    mapped_items = [(remap_wan_comfy_to_diffusers(raw_name), t_raw)]
                 else:
-                    if t.is_floating_point() and t.dtype == torch.float32:
-                        if t.ndim >= 2 and n_params >= 65536:
-                            t = t.to(raw_dtype)
-                    t = t.contiguous()
-                    cur_tensors[name] = t
-                    b = t.numel() * t.element_size()
-                    cur_bytes += b
-                    total_out_bytes += b
-                    protected_count += 1
+                    mapped_items = [(raw_name, t_raw)]
+                del t_raw
 
-                del t
-                if cur_bytes >= max_shard_bytes:
-                    flush_shard()
+                for name, t in mapped_items:
+                    n_params = t.numel()
+                    total_orig_params += n_params
+
+                    if should_quantize_dit_weight(name, tuple(t.shape), mode=mode):
+                        prefix = name[: -len(".weight")]
+                        if mode == "h4":
+                            qt, sc, rmse = quantize_tensor_h4(t)
+                            cur_tensors[f"{prefix}.h4_qt"] = qt
+                            cur_tensors[f"{prefix}.h4_s"] = sc
+                            b = qt.numel() * qt.element_size() + sc.numel() * sc.element_size()
+                        else:
+                            u4, u1, sc, rmse = quantize_tensor_t25(t)
+                            cur_tensors[f"{prefix}.t25_u4"] = u4
+                            cur_tensors[f"{prefix}.t25_u1"] = u1
+                            cur_tensors[f"{prefix}.t25_s"] = sc
+                            b = (
+                                u4.numel() * u4.element_size()
+                                + u1.numel() * u1.element_size()
+                                + sc.numel() * sc.element_size()
+                            )
+                        cur_bytes += b
+                        total_out_bytes += b
+                        total_quant_params += n_params
+                        rmse_weighted_sum += rmse * n_params
+                        quant_count += 1
+                        layer_stats.append({"name": prefix, "shape": list(t.shape), "rmse_pct": round(rmse * 100.0, 3)})
+                        if quant_count % 40 == 0:
+                            elapsed = time.perf_counter() - t0
+                            print(
+                                f"  Quantized {quant_count} linears | latest={prefix} {tuple(t.shape)} "
+                                f"rmse={rmse*100:.2f}% | elapsed={elapsed:.1f}s",
+                                flush=True,
+                            )
+                    else:
+                        if t.is_floating_point() and t.dtype == torch.float32:
+                            if t.ndim >= 2 and n_params >= 65536:
+                                t = t.to(raw_dtype)
+                        t = t.contiguous()
+                        cur_tensors[name] = t
+                        b = t.numel() * t.element_size()
+                        cur_bytes += b
+                        total_out_bytes += b
+                        protected_count += 1
+
+                    del t
+                    if cur_bytes >= max_shard_bytes:
+                        flush_shard()
 
     flush_shard()
 
