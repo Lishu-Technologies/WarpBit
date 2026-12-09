@@ -13,4 +13,7 @@
 
 > **Note on Pre-Quantized Model Weights:** Pre-quantized checkpoints hosted on HuggingFace and ModelScope remain governed by their respective upstream base-model licenses (e.g., Apache-2.0 for Qwen3.5 weights). This dual-license governs the **WarpBit** CUDA kernels, quantizers, CLI, and vLLM inference engine code.
 
-To request a commercial license quote or a 7-day black-box **WarpBit Vault** PoC evaluation, please contact **Lishu Technologies** via the repository issue tracker or maintainer contact channels.
+To request a commercial license quote, custom model/GPU optimization, or a 7-day black-box **WarpBit Vault** PoC evaluation, contact **Lishu Technologies**:
+
+- **Email**: [founder@lishudijun.com](mailto:founder@lishudijun.com)
+- **WeChat**: `MG31t96`
