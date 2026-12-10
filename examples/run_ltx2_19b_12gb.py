@@ -30,7 +30,7 @@ from diffusers.pipelines.ltx2 import LTX2TextConnectors, LTX2Vocoder
 from diffusers.utils import export_to_video
 from transformers import AutoTokenizer, Gemma3ForConditionalGeneration
 
-from warpbit.dit import clear_dit_scratch, load_warpbit_dit_into_module
+from warpbit.dit import clear_dit_scratch, enable_dit_warm_cache, load_warpbit_dit_into_module
 
 
 class _PrecomputedConnectors(torch.nn.Module):
@@ -70,6 +70,7 @@ def main() -> None:
     ap.add_argument("--num-frames", type=int, default=49)
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--warm-cache-mb", type=float, default=0.0, help="Optional VRAM budget (MB) to warm-cache decoded DiT weights across denoising steps")
     ap.add_argument("--out-mp4", default="/mnt/d/models_dit/ltx2_19b_warpbit_av.mp4")
     ap.add_argument("--out-json", default="/mnt/d/models_dit/ltx2_19b_warpbit_av.json")
     ap.add_argument("--embed-cache", default="/mnt/d/models_dit/cache_ltx2_embeds.pt")
@@ -175,6 +176,9 @@ def main() -> None:
         config_dir=base / "transformer",
     )
     print(f"      LTX-2 19B loaded in {time.perf_counter()-t_ld:.1f}s -> VRAM = {info['allocated_gib']:.2f} GiB ({info['mode'].upper()})", flush=True)
+    if args.warm_cache_mb > 0:
+        wc = enable_dit_warm_cache(transformer, budget_mb=args.warm_cache_mb)
+        print(f"      [WarmCache] {wc}", flush=True)
 
     # 3. Load lightweight VAEs on CPU; only tiny 1D latents_mean/std stats on CUDA for _denormalize_*
     pre_connectors = _PrecomputedConnectors(conn_vid, conn_aud, conn_mask, device=device)

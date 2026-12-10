@@ -24,7 +24,7 @@ from pathlib import Path
 import torch
 from safetensors.torch import save_file
 
-from ..kernels import get_h4_lib, get_t25_lib
+from ..kernels import get_h4_lib, get_t25_lib, get_t25_1024s_lib
 
 _ST_DTYPE_MAP = {
     "F16": torch.float16,
@@ -311,7 +311,7 @@ def should_quantize_dit_weight(
     if not name.endswith(".weight") or len(shape) != 2:
         return False
     rows, k = int(shape[0]), int(shape[1])
-    k_div = 128 if mode == "h4" else 256
+    k_div = 128 if mode in ("h4", "t25_1024s", "t25_x10") else 256
     if rows < 256 or k < k_div or (rows % 16 != 0) or (k % k_div != 0):
         return False
     lname = name.lower()
@@ -321,6 +321,49 @@ def should_quantize_dit_weight(
         if pat in lname:
             return False
     return True
+
+
+def should_upgrade_to_h4_x10(name: str) -> bool:
+    """Native64 DiT_X10 + O1/O2 denoising-trajectory critical anchor policy for mixed T2.5-1024S-X10.
+
+    Promotes trajectory-critical projections from 2.50-bit (14.8 dB) -> 4.125-bit H4 (20.2 dB)
+    for only ~+0.5-0.65 GiB total VRAM while slashing denoising trajectory drift nearly in half:
+      1. All block AdaLN condition modulations (HunyuanVideo norm1.linear / norm1_context.linear / norm.linear)
+      2. First 2 blocks & last 4 blocks output / attention-out anchors across HunyuanVideo, LTX-2, Wan2.2
+      3. LTX-2 cross-modal audio<->video bridge attention projections
+    """
+    lname = name.lower()
+    # 1. All MMDiT / DiT block AdaLN condition modulations
+    if ".norm1.linear." in lname or ".norm1_context.linear." in lname or ".norm.linear." in lname:
+        return True
+    # 2. LTX-2 cross-modal audio<->video bridge attention (tiny parameter share, critical AV sync!)
+    if "audio_to_video_attn." in lname or "video_to_audio_attn." in lname:
+        return True
+    # 3. First 2 blocks & last 4 blocks output projections
+    if any(
+        tag in lname
+        for tag in (
+            "transformer_blocks.0.",
+            "transformer_blocks.1.",
+            "single_transformer_blocks.36.",
+            "single_transformer_blocks.37.",
+            "single_transformer_blocks.38.",
+            "single_transformer_blocks.39.",
+            "transformer_blocks.44.",
+            "transformer_blocks.45.",
+            "transformer_blocks.46.",
+            "transformer_blocks.47.",
+            "blocks.0.",
+            "blocks.1.",
+            "blocks.36.",
+            "blocks.37.",
+            "blocks.38.",
+            "blocks.39.",
+        )
+    ):
+        if any(s in lname for s in (".to_out.0.", ".to_add_out.", ".proj_out.", ".ffn.net.2.", ".ff.net.2.")):
+            return True
+    return False
 
 
 @torch.inference_mode()
@@ -435,6 +478,85 @@ def quantize_tensor_t25(w_2d: torch.Tensor, chunk_rows: int = 4096) -> tuple[tor
     return q_u4_cpu, q_u1_cpu, s_all, rmse
 
 
+_T1024_BACK_BUF: torch.Tensor | None = None
+_T1024_DW_ONES: torch.Tensor | None = None
+
+
+@torch.inference_mode()
+def quantize_tensor_t25_1024s(
+    w_2d: torch.Tensor,
+    chunk_groups: int = 4096,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, float]:
+    """Exact Block-128 FWHT + 1024-State Zero-LUT NLFSR-Trellis 2.50-bit (14.80 dB = 98.3% Shannon)."""
+    global _T1024_BACK_BUF, _T1024_DW_ONES
+    lib = get_t25_1024s_lib()
+    rows, k = int(w_2d.size(0)), int(w_2d.size(1))
+    groups = k // 128
+    G_tot = rows * groups
+    H128 = get_h128("cuda")
+    stream = torch.cuda.current_stream().cuda_stream
+
+    if _T1024_BACK_BUF is None:
+        _T1024_BACK_BUF = torch.empty((chunk_groups, 64, 1024), device="cuda", dtype=torch.uint8)
+    if _T1024_DW_ONES is None:
+        _T1024_DW_ONES = torch.ones((128,), device="cuda", dtype=torch.float32)
+
+    p_out = torch.empty((G_tot, 10), device="cpu", dtype=torch.int32)
+    s0_out = torch.empty((G_tot,), device="cpu", dtype=torch.int16)
+    sc_out = torch.empty((G_tot,), device="cpu", dtype=torch.float16)
+
+    q_tmp = torch.empty((chunk_groups, 128), device="cuda", dtype=torch.float32)
+    p_tmp = torch.empty((chunk_groups, 10), device="cuda", dtype=torch.int32)
+    s0_tmp = torch.empty((chunk_groups,), device="cuda", dtype=torch.int16)
+    sc_tmp = torch.empty((chunk_groups,), device="cuda", dtype=torch.float16)
+
+    sq_err, sq_ref = 0.0, 0.0
+    # Stream in row chunks so peak VRAM stays tiny (< 512 MB!)
+    rows_per_chunk = max(16, (chunk_groups // groups) * 1)
+    rows_per_chunk = max(1, min(rows, rows_per_chunk))
+
+    for r0 in range(0, rows, rows_per_chunk):
+        r1 = min(rows, r0 + rows_per_chunk)
+        rc = r1 - r0
+        W_h = torch.matmul(
+            w_2d[r0:r1].to(device="cuda", dtype=torch.float32).view(rc, groups, 128),
+            H128,
+        ).view(-1, 128).contiguous()
+        sq_ref += float(W_h.square().sum().item())
+        g_base = r0 * groups
+        n_g = W_h.size(0)
+        for g0 in range(0, n_g, chunk_groups):
+            g1 = min(n_g, g0 + chunk_groups)
+            cg = g1 - g0
+            blk = W_h[g0:g1].contiguous()
+            rms = blk.square().mean(dim=-1, keepdim=True).sqrt().clamp(min=1e-8)
+            xn = (blk / rms).contiguous()
+            lib.launch_viterbi_t25_1024s_fast(
+                xn.data_ptr(),
+                blk.data_ptr(),
+                _T1024_DW_ONES.data_ptr(),
+                0,
+                _T1024_BACK_BUF.data_ptr(),
+                p_tmp.data_ptr(),
+                s0_tmp.data_ptr(),
+                sc_tmp.data_ptr(),
+                q_tmp.data_ptr(),
+                cg,
+                0,
+                stream,
+            )
+            diff = blk - q_tmp[:cg]
+            sq_err += float(diff.square().sum().item())
+            p_out[g_base + g0 : g_base + g1] = p_tmp[:cg].cpu()
+            s0_out[g_base + g0 : g_base + g1] = s0_tmp[:cg].cpu()
+            sc_out[g_base + g0 : g_base + g1] = sc_tmp[:cg].cpu()
+        del W_h
+
+    del q_tmp, p_tmp, s0_tmp, sc_tmp
+    rmse = math.sqrt(sq_err / max(1e-12, sq_ref))
+    return p_out.view(rows, groups, 10), s0_out.view(rows, groups), sc_out.view(rows, groups), rmse
+
+
 def discover_source_files(src: Path) -> list[Path]:
     if src.is_file() and src.suffix == ".safetensors":
         return [src]
@@ -460,8 +582,8 @@ def quantize_dit_checkpoint(
     key_format: str = "auto",
     config_json: str | Path | None = None,
 ) -> dict:
-    """Stream-quantize any DiT safetensors checkpoint (single-file or sharded) to WarpBit-H4 or T2.5."""
-    assert mode in ("h4", "t25"), f"Unsupported mode: {mode}"
+    """Stream-quantize any DiT safetensors checkpoint (single-file or sharded) to WarpBit-H4 / T2.5 / T2.5-1024S / T2.5-X10."""
+    assert mode in ("h4", "t25", "t25_1024s", "t25_x10"), f"Unsupported mode: {mode}"
     src = Path(src_path)
     out = Path(out_path)
     out.mkdir(parents=True, exist_ok=True)
@@ -538,11 +660,22 @@ def quantize_dit_checkpoint(
 
                     if should_quantize_dit_weight(name, tuple(t.shape), mode=mode):
                         prefix = name[: -len(".weight")]
-                        if mode == "h4":
+                        use_h4 = (mode == "h4") or (mode == "t25_x10" and should_upgrade_to_h4_x10(name))
+                        if use_h4:
                             qt, sc, rmse = quantize_tensor_h4(t)
                             cur_tensors[f"{prefix}.h4_qt"] = qt
                             cur_tensors[f"{prefix}.h4_s"] = sc
                             b = qt.numel() * qt.element_size() + sc.numel() * sc.element_size()
+                        elif mode in ("t25_1024s", "t25_x10"):
+                            pk, s0, sc, rmse = quantize_tensor_t25_1024s(t)
+                            cur_tensors[f"{prefix}.t1024_p"] = pk
+                            cur_tensors[f"{prefix}.t1024_s0"] = s0
+                            cur_tensors[f"{prefix}.t1024_sc"] = sc
+                            b = (
+                                pk.numel() * pk.element_size()
+                                + s0.numel() * s0.element_size()
+                                + sc.numel() * sc.element_size()
+                            )
                         else:
                             u4, u1, sc, rmse = quantize_tensor_t25(t)
                             cur_tensors[f"{prefix}.t25_u4"] = u4
@@ -617,7 +750,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="WarpBit-DiT Streaming Quantizer")
     ap.add_argument("--src", required=True, help="Source .safetensors file or transformer directory")
     ap.add_argument("--out", required=True, help="Output directory for WarpBit-DiT quantized checkpoint")
-    ap.add_argument("--mode", choices=["h4", "t25"], default="h4")
+    ap.add_argument("--mode", choices=["h4", "t25", "t25_1024s", "t25_x10"], default="h4")
     ap.add_argument("--keep-dtype", choices=["bf16", "fp16"], default="bf16")
     ap.add_argument("--max-shard-gb", type=float, default=4.5)
     ap.add_argument("--key-format", choices=["auto", "diffusers", "wan_comfy_to_diffusers"], default="auto")

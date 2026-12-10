@@ -1,4 +1,4 @@
-"""ComfyUI custom nodes for loading WarpBit-DiT (H4 4.125-bit & T2.5 2.625-bit) models.
+"""ComfyUI custom nodes for loading WarpBit-DiT (H4 4.125-bit & T2.5 / T2.5-1024S-X10) models.
 
 Works 100% out-of-the-box on BOTH Windows ComfyUI (e.g., 秋叶整合包, zero compiler needed!)
 and Linux/WSL2 ComfyUI (automatically using native CUDA .so kernels when compiled).
@@ -21,7 +21,21 @@ if (_THIS_DIR / "warpbit").exists() and str(_THIS_DIR) not in sys.path:
 elif (_THIS_DIR.parent / "warpbit").exists() and str(_THIS_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR.parent))
 
+from warpbit.dit.linear import enable_dit_warm_cache
 from warpbit.dit.loader import patch_dit_module_from_safetensors
+
+_QUANT_SUFFIXES = (
+    ".h4_qt",
+    ".h4_s",
+    ".t25_u4",
+    ".t25_u1",
+    ".t25_s",
+    ".t1024_p",
+    ".t1024_s0",
+    ".t1024_sc",
+    ".bias",
+)
+_SPLIT_SUFFIXES = ("",) + _QUANT_SUFFIXES + (".weight",)
 
 
 class SplitConcatWarpBitLinear(nn.Module):
@@ -109,7 +123,7 @@ def _build_wan_comfy_remap(weight_map: dict[str, str]) -> dict[str, str]:
                 nk = nk.replace(old, new)
             nk = nk.replace(".scale_shift_table", ".modulation")
         remap[k] = nk
-        for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".bias"):
+        for suf in _QUANT_SUFFIXES:
             if k.endswith(suf):
                 remap[k[: -len(suf)]] = nk[: -len(suf)]
     return remap
@@ -188,7 +202,7 @@ def _build_hunyuan_comfy_remap(weight_map: dict[str, str]) -> dict[str, str]:
         elif nk.startswith("norm_out.norm."):
             nk = nk.replace("norm_out.norm.", "final_layer.norm_final.", 1)
         remap[k] = nk
-        for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".bias"):
+        for suf in _QUANT_SUFFIXES:
             if k.endswith(suf):
                 remap[k[: -len(suf)]] = nk[: -len(suf)]
     return remap
@@ -207,6 +221,7 @@ class WarpBitDiTLoader:
             },
             "optional": {
                 "custom_dir_override": ("STRING", {"default": "", "multiline": False}),
+                "warm_cache_mb": ("INT", {"default": 0, "min": 0, "max": 8192, "step": 256}),
             },
         }
 
@@ -220,6 +235,7 @@ class WarpBitDiTLoader:
         architecture: str,
         compute_dtype: str,
         custom_dir_override: str = "",
+        warm_cache_mb: int = 0,
     ):
         import comfy.model_detection
         import comfy.model_management
@@ -266,6 +282,8 @@ class WarpBitDiTLoader:
             info = patch_dit_module_from_safetensors(
                 diffusion_model, ckpt_dir, device=device, raw_dtype=dtype, key_remap=remap
             )
+            if warm_cache_mb > 0:
+                enable_dit_warm_cache(diffusion_model, budget_mb=warm_cache_mb)
             print(
                 f"[ComfyUI-WarpBit] Loaded {ckpt_dir.name} ({arch}, {info['mode'].upper()}) "
                 f"-> {info['allocated_gib']} GiB VRAM (Zero CPU Block Offload!)"
@@ -302,20 +320,20 @@ class WarpBitDiTLoader:
                 blk.img_attn.qkv = SplitConcatWarpBitLinear([nn.Identity(), nn.Identity(), nn.Identity()])
                 blk.txt_attn.qkv = SplitConcatWarpBitLinear([nn.Identity(), nn.Identity(), nn.Identity()])
                 for j, nm in enumerate(("to_q", "to_k", "to_v")):
-                    for suf in ("", ".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".bias", ".weight"):
+                    for suf in _SPLIT_SUFFIXES:
                         remap[f"transformer_blocks.{i}.attn.{nm}{suf}"] = f"double_blocks.{i}.img_attn.qkv.parts.{j}{suf}"
                 for j, nm in enumerate(("add_q_proj", "add_k_proj", "add_v_proj")):
-                    for suf in ("", ".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".bias", ".weight"):
+                    for suf in _SPLIT_SUFFIXES:
                         remap[f"transformer_blocks.{i}.attn.{nm}{suf}"] = f"double_blocks.{i}.txt_attn.qkv.parts.{j}{suf}"
             for i, blk in enumerate(diffusion_model.single_blocks):
                 blk.linear1 = SplitConcatWarpBitLinear([nn.Identity(), nn.Identity(), nn.Identity(), nn.Identity()])
                 for j, nm in enumerate(("attn.to_q", "attn.to_k", "attn.to_v", "proj_mlp")):
-                    for suf in ("", ".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".bias", ".weight"):
+                    for suf in _SPLIT_SUFFIXES:
                         remap[f"single_transformer_blocks.{i}.{nm}{suf}"] = f"single_blocks.{i}.linear1.parts.{j}{suf}"
             for i, blk in enumerate(diffusion_model.txt_in.individual_token_refiner.blocks):
                 blk.self_attn.qkv = SplitConcatWarpBitLinear([nn.Identity(), nn.Identity(), nn.Identity()])
                 for j, nm in enumerate(("to_q", "to_k", "to_v")):
-                    for suf in ("", ".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".bias", ".weight"):
+                    for suf in _SPLIT_SUFFIXES:
                         remap[f"context_embedder.token_refiner.refiner_blocks.{i}.attn.{nm}{suf}"] = (
                             f"txt_in.individual_token_refiner.blocks.{i}.self_attn.qkv.parts.{j}{suf}"
                         )
@@ -323,6 +341,8 @@ class WarpBitDiTLoader:
             info = patch_dit_module_from_safetensors(
                 diffusion_model, ckpt_dir, device=device, raw_dtype=dtype, key_remap=remap
             )
+            if warm_cache_mb > 0:
+                enable_dit_warm_cache(diffusion_model, budget_mb=warm_cache_mb)
             # Undo Diffusers scale/shift swap on final_layer.adaLN_modulation.1 back to ComfyUI (shift, scale)
             mod_lin = diffusion_model.final_layer.adaLN_modulation[1]
             for attr in ("weight", "bias"):
@@ -350,6 +370,8 @@ class WarpBitDiTLoader:
             transformer, info = load_warpbit_dit_into_module(
                 LTX2VideoTransformer3DModel, ckpt_dir, device=device, raw_dtype=dtype
             )
+            if warm_cache_mb > 0:
+                enable_dit_warm_cache(transformer, budget_mb=warm_cache_mb)
             print(
                 f"[ComfyUI-WarpBit] Loaded {ckpt_dir.name} (LTX-2 19B Audio+Video, {info['mode'].upper()}) "
                 f"-> {info['allocated_gib']} GiB VRAM (Zero CPU Block Offload!)"

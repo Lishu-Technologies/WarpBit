@@ -31,7 +31,7 @@ from transformers import (
 )
 from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaRotaryEmbedding
 
-from warpbit.dit import clear_dit_scratch, load_warpbit_dit_into_module
+from warpbit.dit import clear_dit_scratch, enable_dit_warm_cache, load_warpbit_dit_into_module
 from warpbit.dit.quantize import StreamingSafetensorsReader
 
 HY_PROMPT_TEMPLATE = (
@@ -170,6 +170,7 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--guidance-scale", type=float, default=6.0)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--warm-cache-mb", type=float, default=0.0, help="Optional VRAM budget (MB) to warm-cache decoded DiT weights across denoising steps")
     ap.add_argument("--out-mp4", default="/mnt/d/models_dit/hunyuan13b_warpbit.mp4")
     ap.add_argument("--out-json", default="/mnt/d/models_dit/hunyuan13b_warpbit.json")
     ap.add_argument("--embed-cache", default="/mnt/d/models_dit/cache_hy13b_embeds.pt")
@@ -236,6 +237,9 @@ def main() -> None:
         f"      HunyuanVideo-13B loaded in {time.perf_counter()-t_ld:.1f}s -> VRAM = {info['allocated_gib']:.2f} GiB ({info['mode'].upper()})",
         flush=True,
     )
+    if args.warm_cache_mb > 0:
+        wc = enable_dit_warm_cache(transformer, budget_mb=args.warm_cache_mb)
+        print(f"      [WarmCache] {wc}", flush=True)
 
     # 3. Denoise latents on GPU (zero CPU block offload!)
     vae = AutoencoderKLHunyuanVideo.from_pretrained(str(cfg_dir / "vae"), torch_dtype=torch.bfloat16)
