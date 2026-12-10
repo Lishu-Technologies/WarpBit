@@ -23,15 +23,19 @@ fi
 
 echo "[WarpBit build] arch=${ARCH} | nvcc=${NVCC_BIN} | out=${OUT_DIR}"
 
-echo "  (1/3) Compiling h4_kernels.cu -> libwarpbit_h4.so"
+echo "  (1/4) Compiling h4_kernels.cu -> libwarpbit_h4.so"
 "$NVCC_BIN" -O3 --use_fast_math -arch="$ARCH" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/h4_kernels.cu" -o "$OUT_DIR/libwarpbit_h4.so"
 
-echo "  (2/3) Compiling t25_trellis_kernels.cu -> libwarpbit_t25.so"
+echo "  (2/4) Compiling t25_trellis_kernels.cu -> libwarpbit_t25.so"
 "$NVCC_BIN" -O3 --use_fast_math -arch="$ARCH" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/t25_trellis_kernels.cu" -o "$OUT_DIR/libwarpbit_t25.so"
 
-echo "  (3/3) Compiling zc_embed.cu -> libwarpbit_zc.so"
+echo "  (3/4) Compiling t25_1024s_kernels.cu -> libwarpbit_t25_1024s.so"
+"$NVCC_BIN" -O3 --use_fast_math -arch="$ARCH" -Xcompiler -fPIC -shared \
+  "$SCRIPT_DIR/t25_1024s_kernels.cu" -o "$OUT_DIR/libwarpbit_t25_1024s.so"
+
+echo "  (4/4) Compiling zc_embed.cu -> libwarpbit_zc.so"
 "$NVCC_BIN" -O3 -arch="$ARCH" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/zc_embed.cu" -o "$OUT_DIR/libwarpbit_zc.so"
 

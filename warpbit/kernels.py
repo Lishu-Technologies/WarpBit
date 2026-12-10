@@ -8,6 +8,7 @@ from pathlib import Path
 
 _LIB_H4 = None
 _LIB_T25 = None
+_LIB_T25_1024S = None
 _LIB_ZC = None
 
 
@@ -76,6 +77,37 @@ def get_t25_lib() -> ctypes.CDLL:
         lib.t2p5_init_b1()
         _LIB_T25 = lib
     return _LIB_T25
+
+
+def get_t25_1024s_lib() -> ctypes.CDLL:
+    """Load the WarpBit v0.2 1024-state Zero-LUT NLFSR-Trellis 2.50-bit CUDA library."""
+    global _LIB_T25_1024S
+    if _LIB_T25_1024S is None:
+        p = os.environ.get("WARPBIT_T25_1024S_LIB", "").strip()
+        if p:
+            so_path = Path(p)
+        else:
+            pkg_dir = Path(__file__).resolve().parent
+            cands = [
+                find_lib_dir() / "libwarpbit_t25_1024s.so",
+                pkg_dir / "lib" / "libwarpbit_t25_1024s.so",
+                pkg_dir / "csrc" / "libwarpbit_t25_1024s.so",
+            ]
+            so_path = next((c for c in cands if c.exists()), cands[0])
+            if not so_path.exists():
+                raise FileNotFoundError(f"libwarpbit_t25_1024s.so not found in {cands}")
+        lib = ctypes.CDLL(str(so_path))
+        lib.launch_viterbi_t25_1024s_fast.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_t25_1024s_decode_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_void_p,
+        ]
+        _LIB_T25_1024S = lib
+    return _LIB_T25_1024S
 
 
 def get_zc_lib() -> ctypes.CDLL:

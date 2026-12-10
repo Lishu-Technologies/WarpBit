@@ -4,13 +4,23 @@ Supports Wan2.2 (A14B MoE), Wan2.1 (14B / 1.3B), HunyuanVideo, LTX-Video, FLUX, 
 across both Diffusers and ComfyUI.
 """
 
-from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear, clear_dit_scratch
+from .linear import (
+    WarpBitH4DiTLinear,
+    WarpBitT25DiTLinear,
+    WarpBitT25_1024SDiTLinear,
+    clear_dit_scratch,
+    clear_dit_warm_cache,
+    enable_dit_warm_cache,
+)
 from .loader import load_warpbit_dit_into_module, patch_dit_module_from_safetensors
 
 __all__ = [
     "WarpBitH4DiTLinear",
     "WarpBitT25DiTLinear",
+    "WarpBitT25_1024SDiTLinear",
     "clear_dit_scratch",
+    "clear_dit_warm_cache",
+    "enable_dit_warm_cache",
     "load_warpbit_dit_into_module",
     "patch_dit_module_from_safetensors",
 ]

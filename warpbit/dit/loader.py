@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear
+from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear, WarpBitT25_1024SDiTLinear
 from .quantize import StreamingSafetensorsReader
 
 
@@ -29,8 +29,13 @@ def _get_submodule(root: nn.Module, dotted_name: str) -> nn.Module:
 
 
 def _infer_quantized_modules(weight_map: dict[str, str], mode: str) -> set[str]:
-    suffix = ".h4_qt" if mode == "h4" else ".t25_u4"
-    return {k[: -len(suffix)] for k in weight_map if k.endswith(suffix)}
+    """Detect all quantized linear prefixes (supports pure h4/t25/t25_1024s AND mixed-precision DiT_X10!)."""
+    out: set[str] = set()
+    for suf in (".h4_qt", ".t25_u4", ".t1024_p"):
+        for k in weight_map:
+            if k.endswith(suf):
+                out.add(k[: -len(suf)])
+    return out
 
 
 def patch_dit_module_from_safetensors(
@@ -80,10 +85,9 @@ def patch_dit_module_from_safetensors(
     for sh in shards:
         keys = by_shard.get(sh, [])
         with StreamingSafetensorsReader(ckpt / sh) as f:
-            # First pass in shard: instantiate quantized modules for any scales/qt present
+            # First pass in shard: instantiate quantized modules for any scales present (supports mixed H4 + T2.5-1024S!)
             for k in keys:
-                mk = map_key(k)
-                if mode == "h4" and k.endswith(".h4_s"):
+                if k.endswith(".h4_s"):
                     prefix = k[: -len(".h4_s")]
                     mprefix = map_key(prefix)
                     if mprefix not in swapped:
@@ -98,7 +102,7 @@ def patch_dit_module_from_safetensors(
                         )
                         _set_submodule(model, mprefix, mod)
                         swapped.add(mprefix)
-                elif mode == "t25" and k.endswith(".t25_s"):
+                elif k.endswith(".t25_s"):
                     prefix = k[: -len(".t25_s")]
                     mprefix = map_key(prefix)
                     if mprefix not in swapped:
@@ -113,13 +117,28 @@ def patch_dit_module_from_safetensors(
                         )
                         _set_submodule(model, mprefix, mod)
                         swapped.add(mprefix)
+                elif k.endswith(".t1024_sc"):
+                    prefix = k[: -len(".t1024_sc")]
+                    mprefix = map_key(prefix)
+                    if mprefix not in swapped:
+                        s_t = f.get_tensor(k)
+                        rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
+                        in_f = groups * 128
+                        mod = WarpBitT25_1024SDiTLinear(
+                            in_features=in_f,
+                            out_features=rows,
+                            has_bias=(prefix in has_bias_set),
+                            device=target_device,
+                        )
+                        _set_submodule(model, mprefix, mod)
+                        swapped.add(mprefix)
 
             # Second pass in shard: load all tensors directly to target_device
             for k in keys:
                 t = f.get_tensor(k)
                 # Quantized buffer?
                 handled = False
-                for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s"):
+                for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".t1024_p", ".t1024_s0", ".t1024_sc"):
                     if k.endswith(suf):
                         prefix = k[: -len(suf)]
                         mprefix = map_key(prefix)
