@@ -262,7 +262,7 @@ __device__ __forceinline__ half2 dec_pair_1024s_swar_f16x2(uint32_t eid) {
     h1 ^= (h1 >> 15);
     uint32_t h01 = __byte_perm(h0, h1, 0x5410u);
     uint32_t p = (h01 & 0x0F0F0F0Fu) + ((h01 >> 4) & 0x0F0F0F0Fu);
-    uint32_t s = (p & 0x003F003Fu) + ((p >> 8) & 0x003F003Fu);
+    uint32_t s = p + (p >> 8);
     uint32_t f16x2;
     asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(f16x2) : "r"(s), "r"(0x003F003Fu), "r"(0x64006400u));
     asm("add.rn.f16x2 %0, %1, %2;" : "=r"(f16x2) : "r"(f16x2), "r"(0xE41EE41Eu));
@@ -274,7 +274,7 @@ __device__ __forceinline__ half2 dec_pair_1024s_1imul_f16x2(uint32_t eid) {
     uint32_t h = (eid ^ 0x5A3C9u) * 0x9E3779B1u + 0x517CC1B7u;
     h ^= (h >> 15);
     uint32_t p = (h & 0x0F0F0F0Fu) + ((h >> 4) & 0x0F0F0F0Fu);
-    uint32_t s = (p & 0x003F003Fu) + ((p >> 8) & 0x003F003Fu);
+    uint32_t s = p + (p >> 8);
     uint32_t f16x2;
     asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(f16x2) : "r"(s), "r"(0x003F003Fu), "r"(0x64006400u));
     asm("add.rn.f16x2 %0, %1, %2;" : "=r"(f16x2) : "r"(f16x2), "r"(0xE41EE41Eu));

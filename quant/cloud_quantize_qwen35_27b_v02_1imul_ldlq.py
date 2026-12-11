@@ -221,21 +221,25 @@ __global__ void h4_pack_tiled_kernel(
     int rt = blk / groups;
     int row_sub = lane >> 2;
     int t = lane & 3;
+    int c0 = (g << 7) + (t << 5);
 
     for (int half_idx = 0; half_idx < 2; ++half_idx) {
         int r = rt * 16 + half_idx * 8 + row_sub;
-        const int8_t* row_p = q_in + (size_t)r * k + (size_t)g * 128;
-        uint32_t words[4] = {0u, 0u, 0u, 0u};
+        const int8_t* src = q_in + (size_t)r * k + c0;
+        uint32_t words[4];
         #pragma unroll
-        for (int ki = 0; ki < 4; ++ki) {
-            uint32_t w = 0u;
-            #pragma unroll
-            for (int j = 0; j < 8; ++j) {
-                int col = ki * 32 + t * 8 + j;
-                uint32_t nib = (uint32_t)(row_p[col] + 8) & 0xFu;
-                w |= (nib << (j * 4));
-            }
-            words[ki] = w;
+        for (int wi = 0; wi < 4; ++wi) {
+            const int8_t* p = src + wi * 8;
+            uint32_t u0 = (uint32_t)(p[0] + 8) & 15u;
+            uint32_t u1 = (uint32_t)(p[1] + 8) & 15u;
+            uint32_t u2 = (uint32_t)(p[2] + 8) & 15u;
+            uint32_t u3 = (uint32_t)(p[3] + 8) & 15u;
+            uint32_t u4 = (uint32_t)(p[4] + 8) & 15u;
+            uint32_t u5 = (uint32_t)(p[5] + 8) & 15u;
+            uint32_t u6 = (uint32_t)(p[6] + 8) & 15u;
+            uint32_t u7 = (uint32_t)(p[7] + 8) & 15u;
+            words[wi] = u0 | (u2 << 4) | (u4 << 8) | (u6 << 12)
+                      | (u1 << 16) | (u3 << 20) | (u5 << 24) | (u7 << 28);
         }
         size_t out_base = (((size_t)blk * 2 + half_idx) * 32 + lane) * 4;
         qt_out[out_base + 0] = words[0];
