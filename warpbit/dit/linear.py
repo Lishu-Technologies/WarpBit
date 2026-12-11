@@ -24,8 +24,10 @@ class _DiTScratchPool:
 
     def __init__(self) -> None:
         self._w_buf: torch.Tensor | None = None
+        self._w_bf16_buf: torch.Tensor | None = None
         self._x_buf: torch.Tensor | None = None
         self._h128_f16: dict[torch.device, torch.Tensor] = {}
+        self._h128_bf16: dict[torch.device, torch.Tensor] = {}
         self._ih_lut_f16: dict[torch.device, torch.Tensor] = {}
         self._h4_shifts: dict[torch.device, torch.Tensor] = {}
         self._native_h4_ok: bool | None = None
@@ -67,6 +69,12 @@ class _DiTScratchPool:
             self._w_buf = torch.empty(need, dtype=torch.float16, device=device)
         return self._w_buf[:need].view(rows, k)
 
+    def get_w_bf16(self, rows: int, k: int, device: torch.device) -> torch.Tensor:
+        need = rows * k
+        if self._w_bf16_buf is None or self._w_bf16_buf.device != device or self._w_bf16_buf.numel() < need:
+            self._w_bf16_buf = torch.empty(need, dtype=torch.bfloat16, device=device)
+        return self._w_bf16_buf[:need].view(rows, k)
+
     def get_x(self, m: int, k: int, device: torch.device) -> torch.Tensor:
         need = m * k
         if self._x_buf is None or self._x_buf.device != device or self._x_buf.numel() < need:
@@ -80,6 +88,14 @@ class _DiTScratchPool:
                 H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
             self._h128_f16[device] = (H / math.sqrt(128.0)).to(torch.float16).contiguous()
         return self._h128_f16[device]
+
+    def get_h128_bf16(self, device: torch.device) -> torch.Tensor:
+        if device not in self._h128_bf16:
+            H = torch.tensor([[1.0]], device=device, dtype=torch.float32)
+            while H.size(0) < 128:
+                H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
+            self._h128_bf16[device] = (H / math.sqrt(128.0)).to(torch.bfloat16).contiguous()
+        return self._h128_bf16[device]
 
     def get_h4_shifts(self, device: torch.device) -> torch.Tensor:
         if device not in self._h4_shifts:
@@ -100,6 +116,7 @@ class _DiTScratchPool:
 
     def clear(self) -> None:
         self._w_buf = None
+        self._w_bf16_buf = None
         self._x_buf = None
 
 
@@ -230,24 +247,32 @@ class WarpBitH4DiTLinear(nn.Module):
         rows = self.out_features
         m = x.numel() // k
         x_2d = x.reshape(m, k)
-        x_f16, dyn_scale = _prep_fp16_with_guard(x_2d)
 
-        if x.is_cuda and _SCRATCH.has_native_h4():
-            lib = get_h4_lib()
-            stream = torch.cuda.current_stream(x.device).cuda_stream
-            x_rot = _SCRATCH.get_x(m, k, x.device)
-            lib.launch_h4_fwht128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
-            w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
-            y = F.linear(x_rot, w_buf, None)
+        if orig_dtype == torch.bfloat16:
+            # Native BF16 path: full FP32 exponent range (1e-38..3e+38) -> ZERO underflow/overflow on extreme MMDiT spikes!
+            H_bf = _SCRATCH.get_h128_bf16(x.device)
+            x_rot = torch.matmul(x_2d.view(m, k // 128, 128), H_bf).view(m, k)
+            w_fp16 = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
+            w_bf = _SCRATCH.get_w_bf16(rows, k, x.device)
+            w_bf.copy_(w_fp16)
+            y = F.linear(x_rot, w_bf, None)
         else:
-            x_rot = _fwht128_torch(x_f16)
-            w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else _unpack_h4_torch(self.h4_qt, self.h4_s)
-            y = F.linear(x_rot, w_buf, None)
-
-        if dyn_scale is not None:
-            y = y.to(orig_dtype) * dyn_scale.to(orig_dtype)
-        elif orig_dtype != torch.float16:
-            y = y.to(orig_dtype)
+            x_f16, dyn_scale = _prep_fp16_with_guard(x_2d)
+            if x.is_cuda and _SCRATCH.has_native_h4():
+                lib = get_h4_lib()
+                stream = torch.cuda.current_stream(x.device).cuda_stream
+                x_rot = _SCRATCH.get_x(m, k, x.device)
+                lib.launch_h4_fwht128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
+                w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
+                y = F.linear(x_rot, w_buf, None)
+            else:
+                x_rot = _fwht128_torch(x_f16)
+                w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else _unpack_h4_torch(self.h4_qt, self.h4_s)
+                y = F.linear(x_rot, w_buf, None)
+            if dyn_scale is not None:
+                y = y.to(orig_dtype) * dyn_scale.to(orig_dtype)
+            elif orig_dtype != torch.float16:
+                y = y.to(orig_dtype)
 
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)
@@ -424,23 +449,30 @@ class WarpBitT25_1024SDiTLinear(nn.Module):
         rows = self.out_features
         m = x.numel() // k
         x_2d = x.reshape(m, k)
-        x_f16, dyn_scale = _prep_fp16_with_guard(x_2d)
 
-        if x.is_cuda and _SCRATCH.has_native_h4():
-            lib_h4 = get_h4_lib()
-            stream = torch.cuda.current_stream(x.device).cuda_stream
-            x_rot = _SCRATCH.get_x(m, k, x.device)
-            lib_h4.launch_h4_fwht128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
+        if orig_dtype == torch.bfloat16:
+            # Native BF16 path: full FP32 exponent range -> ZERO underflow/overflow on extreme MMDiT spikes!
+            H_bf = _SCRATCH.get_h128_bf16(x.device)
+            x_rot = torch.matmul(x_2d.view(m, k // 128, 128), H_bf).view(m, k)
+            w_fp16 = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
+            w_bf = _SCRATCH.get_w_bf16(rows, k, x.device)
+            w_bf.copy_(w_fp16)
+            y = F.linear(x_rot, w_bf, None)
         else:
-            x_rot = _fwht128_torch(x_f16)
-
-        w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
-        y = F.linear(x_rot, w_buf, None)
-
-        if dyn_scale is not None:
-            y = y.to(orig_dtype) * dyn_scale.to(orig_dtype)
-        elif orig_dtype != torch.float16:
-            y = y.to(orig_dtype)
+            x_f16, dyn_scale = _prep_fp16_with_guard(x_2d)
+            if x.is_cuda and _SCRATCH.has_native_h4():
+                lib_h4 = get_h4_lib()
+                stream = torch.cuda.current_stream(x.device).cuda_stream
+                x_rot = _SCRATCH.get_x(m, k, x.device)
+                lib_h4.launch_h4_fwht128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
+            else:
+                x_rot = _fwht128_torch(x_f16)
+            w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
+            y = F.linear(x_rot, w_buf, None)
+            if dyn_scale is not None:
+                y = y.to(orig_dtype) * dyn_scale.to(orig_dtype)
+            elif orig_dtype != torch.float16:
+                y = y.to(orig_dtype)
 
         if self.bias is not None:
             y = y + self.bias.to(y.dtype)

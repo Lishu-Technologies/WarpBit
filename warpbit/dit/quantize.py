@@ -111,9 +111,12 @@ DEFAULT_PROTECT_PATTERNS = (
     "vace_patch_embedding",
 )
 
-# Exact top-level / terminal output heads (so MMDiT single_transformer_blocks.*.proj_out stays quantized!)
+# Exact top-level / terminal output heads & critical outlier AdaLN gates
+# (transformer_blocks.0.img_mod.1.weight: Qwen-Image-2512 silu(temb) has 400x single-channel spikes;
+#  keeping this single +78 MiB gate lossless BF16 jumps t=0.05 cos from 0.50 -> 0.997 and eliminates 16px grids!)
 EXACT_PROTECT_SUFFIXES = (
     "proj_out.weight",
+    "transformer_blocks.0.img_mod.1.weight",
 )
 
 WAN_COMFY_TO_DIFFUSERS_RULES = (
@@ -342,7 +345,10 @@ def should_upgrade_to_h4_x10(name: str) -> bool:
     # 2b. Wan2.2 text cross-attention output projection across all blocks (prompt adherence anchor, +0.17 GiB/expert)
     if lname.startswith("blocks.") and ".attn2.to_out.0." in lname:
         return True
-    # 3. First 2 blocks & last 4 blocks output projections
+    # 2c. Qwen-Image (60-block MMDiT) joint text<->image attention outputs across all 60 blocks (typography & prompt anchor, +0.18 GiB!)
+    if lname.startswith("transformer_blocks.") and (".attn.to_out.0." in lname or ".attn.to_add_out." in lname):
+        return True
+    # 3. First 2 blocks & last 4 blocks output projections (covers 40-block Wan, 48-block LTX-2, 60-block Qwen-Image)
     if any(
         tag in lname
         for tag in (
@@ -356,6 +362,10 @@ def should_upgrade_to_h4_x10(name: str) -> bool:
             "transformer_blocks.45.",
             "transformer_blocks.46.",
             "transformer_blocks.47.",
+            "transformer_blocks.56.",
+            "transformer_blocks.57.",
+            "transformer_blocks.58.",
+            "transformer_blocks.59.",
             "blocks.0.",
             "blocks.1.",
             "blocks.36.",
@@ -364,7 +374,20 @@ def should_upgrade_to_h4_x10(name: str) -> bool:
             "blocks.39.",
         )
     ):
-        if any(s in lname for s in (".to_out.0.", ".to_add_out.", ".proj_out.", ".ffn.net.2.", ".ff.net.2.")):
+        if any(
+            s in lname
+            for s in (
+                ".to_out.0.",
+                ".to_add_out.",
+                ".proj_out.",
+                ".ffn.net.2.",
+                ".ff.net.2.",
+                ".img_mlp.net.2.",
+                ".txt_mlp.net.2.",
+                ".img_mod.1.",
+                ".txt_mod.1.",
+            )
+        ):
             return True
     return False
 

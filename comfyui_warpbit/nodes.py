@@ -139,6 +139,8 @@ def _detect_architecture(ckpt_dir: Path, requested: str) -> str:
             return "hunyuan_13b"
         if "LTX2" in cls_name or "LTXVideo" in cls_name:
             return "ltx2_19b"
+        if "QwenImage" in cls_name:
+            return "qwen_image_20b"
         if "Wan" in cls_name:
             return "wan22_a14b"
     meta_file = ckpt_dir / "warpbit_dit_meta.json"
@@ -148,6 +150,8 @@ def _detect_architecture(ckpt_dir: Path, requested: str) -> str:
             return "hunyuan_13b"
         if any("audio_attn" in k or "audio_ff" in k for k in keys):
             return "ltx2_19b"
+        if any(".img_mod.1." in k or ".txt_mod.1." in k for k in keys):
+            return "qwen_image_20b"
     return "wan22_a14b"
 
 
@@ -216,7 +220,7 @@ class WarpBitDiTLoader:
         return {
             "required": {
                 "warpbit_model": (_discover_warpbit_dirs(),),
-                "architecture": (["auto", "wan22_a14b", "wan21_14b", "hunyuan_13b", "ltx2_19b"],),
+                "architecture": (["auto", "wan22_a14b", "wan21_14b", "hunyuan_13b", "ltx2_19b", "qwen_image_20b"],),
                 "compute_dtype": (["bfloat16", "float16"],),
             },
             "optional": {
@@ -378,6 +382,40 @@ class WarpBitDiTLoader:
             )
             return (transformer,)
 
+        if arch == "qwen_image_20b":
+            from comfy.ldm.qwen_image.model import QwenImageTransformer2DModel as ComfyQwenImage
+
+            cfg_file = ckpt_dir / "config.json"
+            cfg = json.loads(cfg_file.read_text(encoding="utf-8")) if cfg_file.exists() else {}
+            diffusion_model = ComfyQwenImage(
+                patch_size=cfg.get("patch_size", 2),
+                in_channels=cfg.get("in_channels", 64),
+                out_channels=cfg.get("out_channels", 16),
+                num_layers=cfg.get("num_layers", 60),
+                attention_head_dim=cfg.get("attention_head_dim", 128),
+                num_attention_heads=cfg.get("num_attention_heads", 24),
+                joint_attention_dim=cfg.get("joint_attention_dim", 3584),
+                axes_dims_rope=tuple(cfg.get("axes_dims_rope", [16, 56, 56])),
+                device="meta",
+                dtype=dtype,
+            )
+            info = patch_dit_module_from_safetensors(
+                diffusion_model, ckpt_dir, device=device, raw_dtype=dtype
+            )
+            if warm_cache_mb > 0:
+                enable_dit_warm_cache(diffusion_model, budget_mb=warm_cache_mb)
+            print(
+                f"[ComfyUI-WarpBit] Loaded {ckpt_dir.name} (Qwen-Image 20B, {info['mode'].upper()}) "
+                f"-> {info['allocated_gib']} GiB VRAM (Zero CPU Block Offload!)"
+            )
+            model_cfg = comfy.model_detection.model_config_from_unet_config(
+                {"image_model": "qwen_image", "num_layers": cfg.get("num_layers", 60)}
+            )
+            model_base = model_cfg.get_model({}, "", device="cpu")
+            model_base.diffusion_model = diffusion_model
+            patcher = comfy.model_patcher.ModelPatcher(model_base, load_device=device, offload_device=torch.device("cpu"))
+            return (patcher,)
+
         raise NotImplementedError(f"Unsupported architecture: {arch}")
 
 
@@ -386,5 +424,5 @@ NODE_CLASS_MAPPINGS = {
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "WarpBitDiTLoader": "WarpBit DiT 模型加载器 (8G/12G显卡跑Wan2.2/LTX2/混元13B)",
+    "WarpBitDiTLoader": "WarpBit DiT 模型加载器 (8G/12G显卡跑Wan2.2/LTX2/混元13B/千问生图20B)",
 }
