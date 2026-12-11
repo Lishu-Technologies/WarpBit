@@ -483,12 +483,11 @@ def quantize_linear_ldlq_1024s(
             Q_had[r0:r1, c0:c1] = q_c
 
         if b > 0:
-            # Exact Cholesky error diffusion to earlier columns 0..c0-1:
-            # Delta = (W_blk - Q_blk) @ (L_bb @ L_inv[c0:c1, :c0])
+            # Exact Cholesky error diffusion: Q_prev ~= W_prev + Delta => (W_prev - Q_prev) ~= -Delta,
+            # so cancelling +E_b @ L_bp requires -Delta @ L_pp + E_b @ L_bp = 0 => Delta = -E_b @ (L_bb @ L_inv[c0:c1, :c0])!
             E_b = W_blk - Q_had[:, c0:c1]
-            # Clamp extreme feedback spikes for stability
             fb_mat = torch.matmul(L_bb, L_inv[c0:c1, :c0])  # [128, c0]
-            W_had[:, :c0].addmm_(E_b, fb_mat, beta=1.0, alpha=1.0)
+            W_had[:, :c0].addmm_(E_b, fb_mat, beta=1.0, alpha=-1.0)
             del E_b, fb_mat
 
     # Measure true Hessian-weighted output SQNR: ||(W_orig - Q) @ L||_F^2
