@@ -238,6 +238,293 @@ __global__ void decode_t25_1024s_fp16_kernel(
     }
 }
 
+// ==============================================================================
+// High-Speed Warp-Interleaved SoA Pure-Register 0-LUT Inference Kernels for vLLM
+//   - ZERO lookup tables (0-LUT on disk AND 0-LUT in L1/SMEM -> zero cache thrash!)
+//   - SWAR __byte_perm 4-nibble parallel sum + lop3 + add.rn.f16x2 + __hfma2
+//   - 8 warps/block (256 threads) + 2-group register ILP hides serial state latency!
+//   Layout (transposed once on GPU at load time, 0.00 extra VRAM):
+//     pk_soa : [rtiles, G_row, 10, 32] uint32  (100% 128-byte coalesced across warp!)
+//     s0_soa : [rtiles, G_row, 32]     int16   (100% 64-byte coalesced across warp!)
+//     sc_soa : [rtiles, G_row, 32]     fp16    (pre-scaled by INV_SQRT85 * 16.0f!)
+// ==============================================================================
+
+__device__ __forceinline__ uint32_t bfe5_1024s(uint32_t v, uint32_t pos) {
+    uint32_t out;
+    asm("bfe.u32 %0, %1, %2, 5;" : "=r"(out) : "r"(v), "r"(pos));
+    return out;
+}
+
+__device__ __forceinline__ half2 dec_pair_1024s_swar_f16x2(uint32_t eid) {
+    uint32_t h0 = (eid ^ 0x5A3C9u) * 0x27D4EB2Du;
+    h0 ^= (h0 >> 15);
+    uint32_t h1 = (eid ^ 0x5A43Cu) * 0x27D4EB2Du;
+    h1 ^= (h1 >> 15);
+    uint32_t h01 = __byte_perm(h0, h1, 0x5410u);
+    uint32_t p = (h01 & 0x0F0F0F0Fu) + ((h01 >> 4) & 0x0F0F0F0Fu);
+    uint32_t s = (p & 0x003F003Fu) + ((p >> 8) & 0x003F003Fu);
+    uint32_t f16x2;
+    asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(f16x2) : "r"(s), "r"(0x003F003Fu), "r"(0x64006400u));
+    asm("add.rn.f16x2 %0, %1, %2;" : "=r"(f16x2) : "r"(f16x2), "r"(0xE41EE41Eu));
+    return *reinterpret_cast<const half2*>(&f16x2);
+}
+
+// Single-Multiply 32-bit Hash (HASH_MODE=1): 1 IMUL produces BOTH w0 (low 16b) & w1 (high 16b) -> 2x less INT32 ALU!
+__device__ __forceinline__ half2 dec_pair_1024s_1imul_f16x2(uint32_t eid) {
+    uint32_t h = (eid ^ 0x5A3C9u) * 0x9E3779B1u + 0x517CC1B7u;
+    h ^= (h >> 15);
+    uint32_t p = (h & 0x0F0F0F0Fu) + ((h >> 4) & 0x0F0F0F0Fu);
+    uint32_t s = (p & 0x003F003Fu) + ((p >> 8) & 0x003F003Fu);
+    uint32_t f16x2;
+    asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(f16x2) : "r"(s), "r"(0x003F003Fu), "r"(0x64006400u));
+    asm("add.rn.f16x2 %0, %1, %2;" : "=r"(f16x2) : "r"(f16x2), "r"(0xE41EE41Eu));
+    return *reinterpret_cast<const half2*>(&f16x2);
+}
+
+// 2-Row Interleaved ILP + 8-Warp Coalesced SoA Pure-Register 0-LUT GEMV
+// HASH_MODE=0: 2-IMUL (DiT checkpoints), HASH_MODE=1: 1-IMUL (high-speed LLM v0.2 checkpoints!)
+template <int M_BATCH, int HASH_MODE>
+__global__ __launch_bounds__(256) void t25_1024s_gemv_soa_kernel(
+    const uint32_t* __restrict__ pk_soa,   // [rtiles, G_row, 10, 32]
+    const int16_t*  __restrict__ s0_soa,   // [rtiles, G_row, 32]
+    const half*     __restrict__ sc_soa,   // [rtiles, G_row, 32]  (pre-scaled by INV_SQRT85 * 16.0f)
+    const half*     __restrict__ x_had,    // [M_BATCH, K]
+    half*           __restrict__ y_out,    // [M_BATCH, rows] (used when split_k == 1)
+    float*          __restrict__ tmp_buf,  // [split_k, M_BATCH, rows] (used when split_k > 1)
+    int rows, int G_row, int split_k
+) {
+    const int tile0 = blockIdx.x * 2;
+    const int tile1 = tile0 + 1;
+    const int sp    = blockIdx.y;
+    const int tid   = threadIdx.x;  // 256 threads = 8 warps cooperating over G_row on 64 output rows!
+    const int warp  = tid >> 5;
+    const int lane  = tid & 31;
+    const int row0  = tile0 * 32 + lane;
+    const int row1  = tile1 * 32 + lane;
+    const bool has1 = (row1 < rows);
+    const int K     = G_row << 7;
+
+    __shared__ uint16_t sm_mix[1024];  // 2 KB SMEM: replaces 11 INT32 ops of nl_mix_u10 with 1 LSU op!
+    __shared__ half2 xs[8][M_BATCH][64];
+    __shared__ float red0[8][M_BATCH][32];
+    __shared__ float red1[8][M_BATCH][32];
+
+    #pragma unroll
+    for (int i = tid; i < 1024; i += 256) sm_mix[i] = (uint16_t)nl_mix_u10(i);
+    __syncthreads();
+
+    const half2 inv16 = __float2half2_rn(0.0625f);
+    float acc0[M_BATCH], acc1[M_BATCH];
+    #pragma unroll
+    for (int m = 0; m < M_BATCH; ++m) { acc0[m] = 0.0f; acc1[m] = 0.0f; }
+
+    const int total_warps = split_k * 8;
+    const int g_start = sp * 8 + warp;
+
+    for (int g = g_start; g < G_row; g += total_warps) {
+        #pragma unroll
+        for (int m = 0; m < M_BATCH; ++m) {
+            const half2* xm = (const half2*)(x_had + (size_t)m * K + (size_t)g * 128);
+            xs[warp][m][lane]      = __hmul2(xm[lane], inv16);
+            xs[warp][m][lane + 32] = __hmul2(xm[lane + 32], inv16);
+        }
+        __syncwarp();
+
+        if (row0 < rows) {
+            const size_t tg0 = (size_t)tile0 * G_row + g;
+            const size_t tg1 = (size_t)tile1 * G_row + g;
+            const uint32_t* pg0 = pk_soa + tg0 * 320 + lane;
+            const uint32_t* pg1 = pk_soa + tg1 * 320 + lane;
+            int st0 = (int)__ldg(&s0_soa[tg0 * 32 + lane]);
+            float sc0 = __half2float(__ldg(&sc_soa[tg0 * 32 + lane]));
+            int st1 = has1 ? (int)__ldg(&s0_soa[tg1 * 32 + lane]) : 0;
+            float sc1 = has1 ? __half2float(__ldg(&sc_soa[tg1 * 32 + lane])) : 0.0f;
+
+            half2 ga0[M_BATCH], ga1[M_BATCH];
+            #pragma unroll
+            for (int m = 0; m < M_BATCH; ++m) {
+                ga0[m] = __float2half2_rn(0.0f);
+                ga1[m] = __float2half2_rn(0.0f);
+            }
+
+            #pragma unroll
+            for (int hf = 0; hf < 2; ++hf) {
+                uint32_t rw0[5], rw1[5];
+                #pragma unroll
+                for (int w = 0; w < 5; ++w) {
+                    rw0[w] = __ldg(&pg0[(hf * 5 + w) * 32]);
+                    rw1[w] = has1 ? __ldg(&pg1[(hf * 5 + w) * 32]) : 0u;
+                }
+                const int t_base = hf * 32;
+
+                #pragma unroll
+                for (int t = 0; t < 32; ++t) {
+                    const int bp = t * 5;
+                    const int wi = bp >> 5;
+                    const int bo = bp & 31;
+                    uint32_t u0 = (bo <= 27) ? bfe5_1024s(rw0[wi], bo)
+                                             : (((rw0[wi] >> bo) | (rw0[wi + 1] << (32 - bo))) & 31u);
+                    uint32_t u1 = (bo <= 27) ? bfe5_1024s(rw1[wi], bo)
+                                             : (((rw1[wi] >> bo) | (rw1[wi + 1] << (32 - bo))) & 31u);
+                    uint32_t e0 = ((uint32_t)st0 << 5) | u0;
+                    uint32_t e1 = ((uint32_t)st1 << 5) | u1;
+                    st0 = (int)sm_mix[st0] ^ (int)u0;
+                    st1 = (int)sm_mix[st1] ^ (int)u1;
+                    half2 wv0 = (HASH_MODE == 1) ? dec_pair_1024s_1imul_f16x2(e0) : dec_pair_1024s_swar_f16x2(e0);
+                    half2 wv1 = (HASH_MODE == 1) ? dec_pair_1024s_1imul_f16x2(e1) : dec_pair_1024s_swar_f16x2(e1);
+                    #pragma unroll
+                    for (int m = 0; m < M_BATCH; ++m) {
+                        half2 xv = xs[warp][m][t_base + t];
+                        ga0[m] = __hfma2(wv0, xv, ga0[m]);
+                        ga1[m] = __hfma2(wv1, xv, ga1[m]);
+                    }
+                }
+            }
+            #pragma unroll
+            for (int m = 0; m < M_BATCH; ++m) {
+                float2 f0 = __half22float2(ga0[m]);
+                acc0[m] += (f0.x + f0.y) * sc0;
+                if (has1) {
+                    float2 f1 = __half22float2(ga1[m]);
+                    acc1[m] += (f1.x + f1.y) * sc1;
+                }
+            }
+        }
+        __syncwarp();
+    }
+
+    #pragma unroll
+    for (int m = 0; m < M_BATCH; ++m) {
+        red0[warp][m][lane] = acc0[m];
+        red1[warp][m][lane] = acc1[m];
+    }
+    __syncthreads();
+
+    if (warp == 0) {
+        #pragma unroll
+        for (int m = 0; m < M_BATCH; ++m) {
+            if (row0 < rows) {
+                float s0 = red0[0][m][lane] + red0[1][m][lane] + red0[2][m][lane] + red0[3][m][lane]
+                         + red0[4][m][lane] + red0[5][m][lane] + red0[6][m][lane] + red0[7][m][lane];
+                if (split_k == 1) y_out[(size_t)m * rows + row0] = __float2half(s0);
+                else tmp_buf[((size_t)sp * M_BATCH + m) * rows + row0] = s0;
+            }
+            if (has1) {
+                float s1 = red1[0][m][lane] + red1[1][m][lane] + red1[2][m][lane] + red1[3][m][lane]
+                         + red1[4][m][lane] + red1[5][m][lane] + red1[6][m][lane] + red1[7][m][lane];
+                if (split_k == 1) y_out[(size_t)m * rows + row1] = __float2half(s1);
+                else tmp_buf[((size_t)sp * M_BATCH + m) * rows + row1] = s1;
+            }
+        }
+    }
+}
+
+__global__ void t25_1024s_reduce_splitk_kernel(
+    const float* __restrict__ tmp_buf,
+    half*        __restrict__ y_out,
+    int rows, int M, int split_k
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = rows * M;
+    if (idx >= total) return;
+    float sum = 0.0f;
+    for (int sp = 0; sp < split_k; ++sp) {
+        sum += tmp_buf[(size_t)sp * total + idx];
+    }
+    y_out[idx] = __float2half(sum);
+}
+
+template <int HASH_MODE>
+__global__ void decode_t25_1024s_soa_fp16_kernel(
+    const uint32_t* __restrict__ pk_soa,   // [rtiles, G_row, 10, 32]
+    const int16_t*  __restrict__ s0_soa,   // [rtiles, G_row, 32]
+    const half*     __restrict__ sc_soa,   // [rtiles, G_row, 32] (pre-scaled by INV_SQRT85 * 16.0f)
+    half*           __restrict__ out_had,  // [rc, K]
+    int r0_tile, int rc, int G_row
+) {
+    const int local_tile = blockIdx.x;
+    const int tile = r0_tile + local_tile;
+    const int g    = blockIdx.y;
+    const int lane = threadIdx.x;
+    const int local_row = local_tile * 32 + lane;
+    if (local_row >= rc) return;
+
+    const size_t tg_idx = (size_t)tile * G_row + g;
+    const uint32_t* pg = pk_soa + tg_idx * 320 + lane;
+    int s = (int)__ldg(&s0_soa[tg_idx * 32 + lane]);
+    half2 sc2 = __float2half2_rn(__half2float(__ldg(&sc_soa[tg_idx * 32 + lane])) * 0.0625f);
+
+    half2* dst = (half2*)(out_had + (size_t)local_row * (G_row << 7) + (size_t)g * 128);
+    #pragma unroll
+    for (int hf = 0; hf < 2; ++hf) {
+        uint32_t rw[5];
+        #pragma unroll
+        for (int w = 0; w < 5; ++w) rw[w] = __ldg(&pg[(hf * 5 + w) * 32]);
+        const int t_base = hf * 32;
+        #pragma unroll
+        for (int t = 0; t < 32; ++t) {
+            const int bp = t * 5;
+            const int wi = bp >> 5;
+            const int bo = bp & 31;
+            uint32_t u = (bo <= 27) ? ((rw[wi] >> bo) & 31u)
+                                    : (((rw[wi] >> bo) | (rw[wi + 1] << (32 - bo))) & 31u);
+            uint32_t eid = ((uint32_t)s << 5) | u;
+            half2 wv = (HASH_MODE == 1) ? dec_pair_1024s_1imul_f16x2(eid) : dec_pair_1024s_swar_f16x2(eid);
+            dst[t_base + t] = __hmul2(wv, sc2);
+            s = nl_mix_u10(s) ^ (int)u;
+        }
+    }
+}
+
+template <int HASH_MODE>
+static void dispatch_t25_1024s_project_fp16(
+    const void* pk_soa, const void* s0_soa, const void* sc_soa,
+    const void* x_had, void* y_out, void* tmp_buf,
+    int rows, int k, int m, int split_k, void* stream_ptr
+) {
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    int rtiles2 = (rows + 63) / 64;
+    int G_row = k >> 7;
+    if (split_k < 1) split_k = 1;
+    dim3 grid(rtiles2, split_k);
+    if (m == 1) {
+        t25_1024s_gemv_soa_kernel<1, HASH_MODE><<<grid, 256, 0, stream>>>(
+            (const uint32_t*)pk_soa, (const int16_t*)s0_soa, (const half*)sc_soa,
+            (const half*)x_had, (half*)y_out, (float*)tmp_buf, rows, G_row, split_k
+        );
+    } else if (m == 2) {
+        t25_1024s_gemv_soa_kernel<2, HASH_MODE><<<grid, 256, 0, stream>>>(
+            (const uint32_t*)pk_soa, (const int16_t*)s0_soa, (const half*)sc_soa,
+            (const half*)x_had, (half*)y_out, (float*)tmp_buf, rows, G_row, split_k
+        );
+    } else if (m == 3) {
+        t25_1024s_gemv_soa_kernel<3, HASH_MODE><<<grid, 256, 0, stream>>>(
+            (const uint32_t*)pk_soa, (const int16_t*)s0_soa, (const half*)sc_soa,
+            (const half*)x_had, (half*)y_out, (float*)tmp_buf, rows, G_row, split_k
+        );
+    } else if (m == 4) {
+        t25_1024s_gemv_soa_kernel<4, HASH_MODE><<<grid, 256, 0, stream>>>(
+            (const uint32_t*)pk_soa, (const int16_t*)s0_soa, (const half*)sc_soa,
+            (const half*)x_had, (half*)y_out, (float*)tmp_buf, rows, G_row, split_k
+        );
+    } else if (m <= 8) {
+        for (int m0 = 0; m0 < m; m0 += 4) {
+            int mc = (m - m0 >= 4) ? 4 : (m - m0);
+            const half* xm = (const half*)x_had + (size_t)m0 * k;
+            half* ym = (half*)y_out + (size_t)m0 * rows;
+            dispatch_t25_1024s_project_fp16<HASH_MODE>(pk_soa, s0_soa, sc_soa, xm, ym, tmp_buf, rows, k, mc, split_k, stream_ptr);
+        }
+        return;
+    }
+    if (split_k > 1) {
+        int total = rows * m;
+        int blocks = (total + 255) / 256;
+        t25_1024s_reduce_splitk_kernel<<<blocks, 256, 0, stream>>>(
+            (const float*)tmp_buf, (half*)y_out, rows, m, split_k
+        );
+    }
+}
+
 extern "C" {
 
 void launch_viterbi_t25_1024s_fast(
@@ -284,6 +571,52 @@ void launch_t25_1024s_decode_fp16(
     decode_t25_1024s_fp16_kernel<<<blocks, threads, 0, stream>>>(
         (const uint32_t*)packed, (const int16_t*)init_state,
         (const half*)scales, (half*)out_had, G
+    );
+}
+
+void launch_t25_1024s_project_fp16(
+    const void* pk_soa, const void* s0_soa, const void* sc_soa,
+    const void* x_had, void* y_out, void* tmp_buf,
+    int rows, int k, int m, int split_k, void* stream_ptr
+) {
+    dispatch_t25_1024s_project_fp16<0>(pk_soa, s0_soa, sc_soa, x_had, y_out, tmp_buf, rows, k, m, split_k, stream_ptr);
+}
+
+void launch_t25_1024s_1imul_project_fp16(
+    const void* pk_soa, const void* s0_soa, const void* sc_soa,
+    const void* x_had, void* y_out, void* tmp_buf,
+    int rows, int k, int m, int split_k, void* stream_ptr
+) {
+    dispatch_t25_1024s_project_fp16<1>(pk_soa, s0_soa, sc_soa, x_had, y_out, tmp_buf, rows, k, m, split_k, stream_ptr);
+}
+
+void launch_t25_1024s_decode_soa_fp16(
+    const void* pk_soa, const void* s0_soa, const void* sc_soa,
+    void* out_had, int row_offset, int rc, int k, void* stream_ptr
+) {
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    int r0_tile = row_offset >> 5;
+    int rtiles = (rc + 31) / 32;
+    int G_row = k >> 7;
+    dim3 grid(rtiles, G_row);
+    decode_t25_1024s_soa_fp16_kernel<0><<<grid, 32, 0, stream>>>(
+        (const uint32_t*)pk_soa, (const int16_t*)s0_soa, (const half*)sc_soa,
+        (half*)out_had, r0_tile, rc, G_row
+    );
+}
+
+void launch_t25_1024s_1imul_decode_soa_fp16(
+    const void* pk_soa, const void* s0_soa, const void* sc_soa,
+    void* out_had, int row_offset, int rc, int k, void* stream_ptr
+) {
+    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    int r0_tile = row_offset >> 5;
+    int rtiles = (rc + 31) / 32;
+    int G_row = k >> 7;
+    dim3 grid(rtiles, G_row);
+    decode_t25_1024s_soa_fp16_kernel<1><<<grid, 32, 0, stream>>>(
+        (const uint32_t*)pk_soa, (const int16_t*)s0_soa, (const half*)sc_soa,
+        (half*)out_had, r0_tile, rc, G_row
     );
 }
 

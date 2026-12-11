@@ -54,7 +54,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         print("vLLM            : NOT INSTALLED (pip install vllm)")
     lib_dir = find_lib_dir()
     print(f"Kernel lib dir  : {lib_dir}")
-    for name in ("libwarpbit_h4.so", "libwarpbit_t25.so", "libwarpbit_zc.so"):
+    for name in ("libwarpbit_h4.so", "libwarpbit_t25.so", "libwarpbit_t25_1024s.so", "libwarpbit_zc.so"):
         p = lib_dir / name
         status = f"OK ({p.stat().st_size / 1024:.0f} KB)" if p.exists() else "MISSING (run `warpbit build`)"
         print(f"  - {name:<20}: {status}")
@@ -83,13 +83,14 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     install_vllm_patch()
     from vllm import LLM, SamplingParams
 
-    max_seqs = 1 if fmt == "t25" else args.max_num_seqs
-    gpu_util = 0.95 if fmt == "t25" else args.gpu_memory_utilization
+    max_seqs = 1 if fmt in ("t25", "t25_1024s") else args.max_num_seqs
+    gpu_util = 0.95 if fmt in ("t25", "t25_1024s") else args.gpu_memory_utilization
     kwargs = dict(
         model=args.model,
         dtype="half",
         max_model_len=args.max_model_len,
         max_num_seqs=max_seqs,
+        max_num_batched_tokens=512 if fmt in ("t25", "t25_1024s") else args.max_model_len,
         gpu_memory_utilization=gpu_util,
         language_model_only=True,
         enable_prefix_caching=False,

@@ -106,6 +106,20 @@ def get_t25_1024s_lib() -> ctypes.CDLL:
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_void_p,
         ]
+        for sym in ("launch_t25_1024s_project_fp16", "launch_t25_1024s_1imul_project_fp16"):
+            if hasattr(lib, sym):
+                getattr(lib, sym).argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                    ctypes.c_void_p,
+                ]
+        for sym in ("launch_t25_1024s_decode_soa_fp16", "launch_t25_1024s_1imul_decode_soa_fp16"):
+            if hasattr(lib, sym):
+                getattr(lib, sym).argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+                ]
         _LIB_T25_1024S = lib
     return _LIB_T25_1024S
 
