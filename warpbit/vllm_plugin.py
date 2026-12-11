@@ -25,6 +25,8 @@ _TMP_BUF_H4 = None
 _PREFILL_BUF_H4 = None
 _TMP_BUF_T25 = None
 _PREFILL_BUF_T25 = None
+_SHARED_EMBED_METHOD = None
+_SHARED_LMHEAD_BUFFERS = None  # (h4_qt, h4_s, rows, k)
 
 
 def detect_checkpoint_format(model_dir: str | Path) -> str | None:
@@ -471,7 +473,90 @@ def _load_h4_model(loader, vllm_config, model_config, prefix: str, h4_dir: Path)
     return model.eval()
 
 
+def _is_mtp_request(model_config, prefix: str) -> bool:
+    return "MTP" in str(getattr(model_config, "architectures", "")) or prefix.startswith("mtp")
+
+
+def _load_t25_mtp_model(loader, vllm_config, model_config, prefix: str, tdir: Path):
+    """Load native Qwen3.5 FP16 MTP weights (0.79 GiB) sharing target's Zero-Copy embed & H4 lm_head!"""
+    t0 = time.perf_counter()
+    target_device = torch.device(vllm_config.device_config.device)
+    mtp_file = tdir / "mtp_fp16.safetensors"
+    if not mtp_file.exists():
+        raise FileNotFoundError(
+            f"Native MTP speculative decoding requires {mtp_file} (810 MiB). "
+            "Download it from Jugan1996/Qwen3.5-27B-WarpBit-T2.5 or jugan96/Qwen3.5-27B-WarpBit-T2.5."
+        )
+
+    from vllm.model_executor.layers.vocab_parallel_embedding import (
+        ParallelLMHead,
+        VocabParallelEmbedding,
+    )
+
+    orig_vpe_init = VocabParallelEmbedding.__init__
+    orig_plh_init = ParallelLMHead.__init__
+
+    def _meta_vpe_init(self_m, *a, **kw):
+        with torch.device("meta"):
+            orig_vpe_init(self_m, *a, **kw)
+
+    def _meta_plh_init(self_m, *a, **kw):
+        with torch.device("meta"):
+            orig_plh_init(self_m, *a, **kw)
+
+    VocabParallelEmbedding.__init__ = _meta_vpe_init
+    ParallelLMHead.__init__ = _meta_plh_init
+    try:
+        with _default_dtype(model_config.dtype):
+            with torch.device(target_device):
+                model = loader.create_model(
+                    vllm_config=vllm_config, model_config=model_config, prefix=prefix
+                )
+    finally:
+        VocabParallelEmbedding.__init__ = orig_vpe_init
+        ParallelLMHead.__init__ = orig_plh_init
+
+    assert _SHARED_EMBED_METHOD is not None and _SHARED_LMHEAD_BUFFERS is not None, (
+        "Target WarpBit T2.5 model must be loaded before Qwen3_5MTP!"
+    )
+
+    # Share target's Zero-Copy host embed_tokens (0.00 GiB GPU VRAM)
+    embed = model.model.embed_tokens
+    if hasattr(embed, "weight"):
+        del embed._parameters["weight"]
+    embed.quant_method = _SHARED_EMBED_METHOD
+
+    # Share target's 4.125-bit H4 lm_head buffers (0.00 GiB extra GPU VRAM)
+    qt, sf, rows, k = _SHARED_LMHEAD_BUFFERS
+    if hasattr(model.lm_head, "weight"):
+        del model.lm_head._parameters["weight"]
+    model.lm_head.register_buffer("h4_qt", qt, persistent=False)
+    model.lm_head.register_buffer("h4_s", sf, persistent=False)
+    model.lm_head.quant_method = WarpBitH4LmHeadMethod(rows, k)
+
+    # Load the 15 native FP16 MTP tensors (0.79 GiB)
+    mtp_weights = []
+    with safe_open(mtp_file, framework="pt", device="cpu") as f:
+        for name in f.keys():
+            mtp_weights.append((name, f.get_tensor(name).to(model_config.dtype)))
+    model.load_weights(mtp_weights)
+    del mtp_weights
+    gc.collect()
+    torch.cuda.synchronize()
+    alloc_gb = torch.cuda.memory_allocated(target_device) / (1024 ** 3)
+    print(
+        f"[WarpBit T2.5-MTP] Loaded {type(model).__name__} from {mtp_file.name} "
+        f"in {time.perf_counter() - t0:.2f}s | Total GPU weights={alloc_gb:.2f} GiB "
+        "(shared Zero-Copy embed + H4 lm_head!)",
+        flush=True,
+    )
+    return model.eval()
+
+
 def _load_t25_model(loader, vllm_config, model_config, prefix: str, tdir: Path):
+    global _SHARED_EMBED_METHOD, _SHARED_LMHEAD_BUFFERS
+    if _is_mtp_request(model_config, prefix):
+        return _load_t25_mtp_model(loader, vllm_config, model_config, prefix, tdir)
     t0 = time.perf_counter()
     target_device = torch.device(vllm_config.device_config.device)
     lz = get_zc_lib()
@@ -497,7 +582,8 @@ def _load_t25_model(loader, vllm_config, model_config, prefix: str, tdir: Path):
     embed = core.embed_tokens
     if hasattr(embed, "weight"):
         del embed._parameters["weight"]
-    embed.quant_method = WarpBitZeroCopyEmbedMethod(qr_dev, es_dev, vocab_sz, hid_sz)
+    _SHARED_EMBED_METHOD = WarpBitZeroCopyEmbedMethod(qr_dev, es_dev, vocab_sz, hid_sz)
+    embed.quant_method = _SHARED_EMBED_METHOD
 
     # 2. 4.125-bit H4-G128 lm_head + final norm
     small_weights = []
@@ -508,7 +594,9 @@ def _load_t25_model(loader, vllm_config, model_config, prefix: str, tdir: Path):
             del lm.lm_head._parameters["weight"]
         lm.lm_head.register_buffer("h4_qt", qt, persistent=False)
         lm.lm_head.register_buffer("h4_s", sf, persistent=False)
-        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(int(sf.size(0)), int(sf.size(1)) * 128)
+        lm_rows, lm_k = int(sf.size(0)), int(sf.size(1)) * 128
+        _SHARED_LMHEAD_BUFFERS = (qt, sf, lm_rows, lm_k)
+        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(lm_rows, lm_k)
         for k in f.keys():
             if k.startswith("raw::"):
                 small_weights.append((k[len("raw::"):], f.get_tensor(k).to(model_config.dtype)))

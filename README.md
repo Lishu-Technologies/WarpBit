@@ -4,12 +4,15 @@
 
 **Ultra-Low-Bit Register-Level CUDA Kernels for LLMs (vLLM), Video DiTs, & Flagship Image MMDiTs (Diffusers / ComfyUI)**
 
-*Run **Qwen-Image-2512 (20B)** in **`7.30 GiB` (8 GB GPU zero-offload!)** and **`9.95 GiB` H4**, **Wan2.2-T2V-A14B (27B MoE)**, **Lightricks LTX-2 19B (Native Audio+Video)**, and **Tencent HunyuanVideo-13B** with **WarpBit v0.2 `T2.5-1024S-X10`** (98.34% of the 2.5-bit Shannon bound), **Qwen3.5-27B at `24.5 tok/s`** inside a single **12 GB RTX 3060**, and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
+*Run **Qwen3.5-27B at up to `42.03 tok/s` (`38.78 tok/s` median)** inside a single **12 GB RTX 3060** via **2.5-bit Dual-Pipeline + Native MTP Speculative Decoding (`9.08 GiB` VRAM, shattering the `34.5 tok/s` memory-bandwidth wall!)**, **Qwen-Image-2512 (20B)** in **`7.30 GiB` (8 GB GPU zero-offload!)** and **`9.95 GiB` H4**, **Wan2.2-T2V-A14B (27B MoE)**, **Lightricks LTX-2 19B (Native Audio+Video)**, and **Tencent HunyuanVideo-13B** with **WarpBit v0.2 `T2.5-1024S-X10`** (98.34% of the 2.5-bit Shannon bound), and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
 
-[![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
-[![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
-[![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
-[![ComfyUI](https://img.shields.io/badge/ComfyUI-DiT_Node-purple.svg)](#warpbit-dit-video--image-generation)
+[![GitHub](https://img.shields.io/badge/GitHub-Code-181717?logo=github&labelColor=555555)](https://github.com/Lishu-Technologies/WarpBit)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models-FFD21E?labelColor=555555)](https://huggingface.co/Jugan1996)
+[![ModelScope](https://img.shields.io/badge/ModelScope-Models-624AFF?labelColor=555555)](https://modelscope.cn/profile/jugan96)
+[![License](https://img.shields.io/badge/License-AGPL%203.0%20%2F%20Commercial-blue?labelColor=555555)](LICENSE)
+[![CUDA](https://img.shields.io/badge/CUDA-12.x%20%2F%2013.x-76B900?labelColor=555555)](#installation)
+[![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange?labelColor=555555)](#quick-start)
+[![ComfyUI](https://img.shields.io/badge/ComfyUI-DiT%20Node-9b59b6?labelColor=555555)](#warpbit-dit-video--image-generation)
 
 [**Video DiT (Wan2.2 27B MoE)**](#warpbit-dit-video--image-generation) | [**H4 Architecture**](docs/ARCHITECTURE_H4.md) | [**T2.5 Architecture**](docs/ARCHITECTURE_T25.md) | [**Pre-Quantized Models (HF)**](#pre-quantized-checkpoints) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
@@ -34,7 +37,7 @@ Standard 4-bit inference stacks (AWQ, GPTQ, BitsAndBytes) leave `embed_tokens`, 
    - Hadamard-domain Hessian GPTQ cuts NLL degradation by **83%–88%** over naive 4-bit with zero runtime overhead.
 
 2. **WarpBit-T2.5 (`2.5-bit` Dual-Architecture Trellis) — Hardware-Matched for Both LLMs & Video DiTs**
-   - **LLM Fast-Decode Track (`256-State` De Bruijn Dual-Pipeline, `csrc/t25_trellis_kernels.cu`)**: Compresses **Qwen3.5-27B** into **`8.28 GiB` VRAM** (`+2.48 GiB` free KV cache, `0.00 GiB` Zero-Copy Pinned-RAM `embed_tokens`). Its `8,192`-edge (`32 KB`) codebook fits 100% inside Shared Memory on every NVIDIA GPU (`3060/4090/5090/A100/H100`) with a 1-cycle shift transition and 4-thread-per-group parallelism, saturating **SMEM LSU (62.5%) || INT32 ALU (37.5%)** simultaneously to hit **`243–258 GB/s`** (**`24.51 tok/s`** live on RTX 3060 12 GB!).
+   - **LLM Fast-Decode Track (`256-State` De Bruijn Dual-Pipeline + Native MTP Speculative Decoding)**: Compresses **Qwen3.5-27B** into **`8.28 GiB` VRAM** (`+2.48 GiB` free KV cache, `0.00 GiB` Zero-Copy Pinned-RAM `embed_tokens`) and saturates **SMEM LSU (62.5%) || INT32 ALU (37.5%)** simultaneously at **`243–258 GB/s`** (**`24.51 tok/s`** single-token decode on RTX 3060 12 GB). Enabling **Native Qwen3.5 MTP Speculative Decoding** (`+0.79 GiB` FP16 MTP sharing Zero-Copy `embed_tokens` & H4 `lm_head` → **`9.08 GiB`** total!) shatters RTX 3060's `34.5 tok/s` raw `cudaMemcpy` bandwidth ceiling, accelerating **Qwen3.5-27B** to **`37.49 tok/s` (`k=3`) / `38.78 tok/s` median (`k=4`, peak `42.03 tok/s` on math & `40.18 tok/s` on Python — `1.59×–1.71×` lossless speedup!)**.
    - **Video DiT Ultra-Fidelity Track (`v0.2 1024-State 0-LUT NLFSR-Trellis + DiT_X10`, `csrc/t25_1024s_kernels.cu`)**: Strictly `2.500 b/w` payload with **zero disk LUTs**, reaching **`14.80 dB` weight-domain SQNR (`98.34%` of the `15.05 dB` Shannon bound)**. Because Video DiTs operate on huge spatiotemporal batches (`M = 8K–32K`, cuBLAS Tensor Core bound), decompression is `< 5%` of step time — delivering **`+4.74 dB` Video PSNR** on `LTX-2 19B` (`2.4×` faster than H4!), and slashing weighted RMSE on `HunyuanVideo-13B` (`20.83% -> 15.70%`) and `Wan2.2 27B MoE` (`20.13% -> 17.27%`) with virtually zero speed penalty!
 
 ---
@@ -67,7 +70,18 @@ Evaluated on a frozen 8,192-token mixed technical & fiction benchmark panel (`pa
 | `Qwen3.5-9B` Unquantized BF16 | `19.31 GiB` | No | — | `1.5563` | `64.58%` |
 | `Qwen3.5-9B` GGUF Q4_K_M | `5.78 GB` | Yes | — | `1.5740` | `64.36%` |
 
-> **Key Takeaway:** A **27B model compressed with WarpBit-T2.5 (256-state Dual-Pipeline)** fits comfortably inside a single 12 GB RTX 3060 at **`24.5 tok/s`** and **outperforms an unquantized 19.3 GB BF16 9B model** on both perplexity and Top-1 accuracy. *(Why 256-state for `B=1` LLMs vs 1024-state for Video DiTs? See [`docs/ARCHITECTURE_T25.md`](docs/ARCHITECTURE_T25.md#5-warpbit-v02-1024-state-0-lut-nlfsr-trellis-t25-1024s--dit_x10-for-video-dits) for the hardware SMEM/register analysis.)*
+> **Key Takeaway:** A **27B model compressed with WarpBit-T2.5 (256-state Dual-Pipeline)** fits comfortably inside a single 12 GB RTX 3060 at **`24.5 tok/s`** (baseline) and **outperforms an unquantized 19.3 GB BF16 9B model** on both perplexity and Top-1 accuracy. *(Why 256-state for `B=1` LLMs vs 1024-state for Video DiTs? See [`docs/ARCHITECTURE_T25.md`](docs/ARCHITECTURE_T25.md#5-warpbit-v02-1024-state-0-lut-nlfsr-trellis-t25-1024s--dit_x10-for-video-dits) for the hardware SMEM/register analysis.)*
+
+#### 2b. Breaking the Memory-Bandwidth Ceiling: `Qwen3.5-27B-WarpBit-T2.5` + Native MTP Speculative Decoding (RTX 3060 12 GB)
+
+At `8.35 GiB` active weights on an RTX 3060 (`288 GB/s` practical `cudaMemcpy` ceiling), standard autoregressive (`B=1`) decoding hits a hard physics wall at `34.5 tok/s`. By attaching Qwen3.5-27B's official **Native MTP layer** (`mtp_fp16.safetensors`, `0.79 GiB`) while **zero-cost sharing** the target's Zero-Copy `embed_tokens` and 4.125-bit H4 `lm_head`, WarpBit verifies `1+k` tokens in a single weight read (`9.08 GiB` total GPU weights, **100% lossless target distribution**):
+
+| Mode (vLLM 0.34.0 + FULL CUDA Graph) | Total GPU Weights | Chinese Tech | Python Code | English Science | Math Reasoning | **4-Task Median** | **Speedup** |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Baseline (`k=0`, no spec)** | `8.35 GiB` | `24.30 tok/s` | `24.47 tok/s` | `24.20 tok/s` | `24.53 tok/s` | **`24.39 tok/s`** | `1.00×` |
+| **Native MTP (`k=2`)** | `9.08 GiB` | `32.51 tok/s` | `35.10 tok/s` | `32.54 tok/s` | `32.39 tok/s` | **`32.52 tok/s`** | **`1.33×`** |
+| **Native MTP (`k=3`, All-Round Best)** | `9.08 GiB` | `35.24 tok/s` | `39.74 tok/s` | **`34.16 tok/s`** | `40.53 tok/s` | **`37.49 tok/s`** | **`1.54×`** |
+| **Native MTP (`k=4`, Highest Peak)** | `9.08 GiB` | **`37.39 tok/s`** | **`40.18 tok/s`** | `30.93 tok/s` | **`42.03 tok/s`** | **`38.78 tok/s`** | **`1.59×` (Peak `1.71×`!)** |
 
 ---
 
@@ -141,20 +155,20 @@ warpbit doctor
 
 ## Pre-Quantized Checkpoints
 
-Ready-to-run self-contained checkpoints on HuggingFace (no local quantization step required):
+All **10 public checkpoints** follow the unified canonical naming `<BaseModel>-WarpBit-<Tier>` and are mirrored 1:1 on both **Hugging Face** and **ModelScope** (weights licensed under **Apache-2.0**):
 
-| Checkpoint | Format | GPU Weights | Target Hardware | HuggingFace Repo |
-| :--- | :---: | :---: | :---: | :--- |
-| **`Qwen3.5-9B-WarpBit-H4`** | `4.125-bit` H4-G128-GPTQ | `4.59 GiB` | 8 GB–16 GB+ GPUs (high concurrency) | [`Jugan1996/Qwen3.5-9B-WarpBit-H4`](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) |
-| **`Qwen3.5-27B-WarpBit-T2.5`** | **`2.625-bit` 256-State Dual-Pipe + Zero-Copy Embed** | **`8.28 GiB`** | Single 12 GB+ GPUs (**`24.5 tok/s`**, `+2.48 GiB` KV) | [`Jugan1996/Qwen3.5-27B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Qwen3.5-27B-WarpBit-T2.5) |
-| **`Qwen-Image-2512-WarpBit-H4`** | **`4.125-bit` Native BF16 + Block-0 Gate Surgery** | **`9.95 GiB`** *(10.70 GiB peak)* | Single 12 GB+ GPUs (`t=0.05` cos `0.9969`, zero grid!) | [`Jugan1996/Qwen-Image-2512-WarpBit-H4`](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) |
-| **`Qwen-Image-2512-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` + Block-0 Gate Surgery** | **`7.30 GiB`** *(8.06 GiB peak)* | Single **8 GB+** GPUs (`-80.8%` VRAM, `t=0.05` cos `0.9960`!) | [`Jugan1996/Qwen-Image-2512-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) |
-| **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125-bit` DiT H4 + AdaLN Protection | `7.26 GiB/expert` *(9.55 GiB peak)* | Single 12 GB+ GPUs (zero block offload) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) |
-| **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` (0-LUT + All-40 XAttn H4)** | **`5.20 GiB/expert`** *(~7.6 GiB peak)* | Single **8 GB+** GPUs (5.1× shrink, RMSE `17.27%`) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) |
-| **`LTX-2-19B-WarpBit-H4`** | `4.125-bit` Audio+Video Joint DiT | `9.50 GiB` *(10.80 GiB peak)* | Single 12 GB+ GPUs (+ 24kHz Stereo Audio) | [`Jugan1996/LTX-2-19B-WarpBit-H4`](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) |
-| **`LTX-2-19B-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` Audio+Video Joint DiT** | **`7.09 GiB`** *(~8.4 GiB peak)* | Single 10–12 GB+ GPUs (`24.03 dB` PSNR, 2.4× faster!) | [`Jugan1996/LTX-2-19B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) |
-| **`HunyuanVideo-13B-WarpBit-H4`** | `4.125-bit` MMDiT H4 | `6.71 GiB` *(8.90 GiB peak)* | Single 12 GB+ GPUs (3.1 GiB spare) | [`Jugan1996/HunyuanVideo-13B-WarpBit-H4`](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) |
-| **`HunyuanVideo-13B-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` MMDiT** | **`5.27 GiB`** *(~7.4 GiB peak)* | Single **8 GB+** GPUs (RMSE `15.70%`) | [`Jugan1996/HunyuanVideo-13B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) |
+| Checkpoint | Format | GPU Weights | Target Hardware & Highlight | Links (HF / ModelScope) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`Qwen3.5-27B-WarpBit-T2.5`** | **`2.625-bit` 256-State Dual-Pipe + Native MTP** | **`8.28 GiB`** *(`9.08 GiB` w/ MTP)* | Single 12 GB+ GPUs (**`24.5 → 42.03 tok/s`** w/ MTP!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen3.5-27B-WarpBit-T2.5) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.5-27B-WarpBit-T2.5) |
+| **`Qwen3.5-9B-WarpBit-H4`** | `4.125-bit` H4-G128-GPTQ | `4.59 GiB` | 8–16 GB+ GPUs (`+55.5%` faster than AWQ-Marlin) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
+| **`Qwen-Image-2512-WarpBit-H4`** | `4.125-bit` Native BF16 + Block-0 Surgery | `9.95 GiB` *(10.70 GiB peak)* | Single 12 GB+ GPUs (`t=0.05` cos `0.9969`, zero grid!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
+| **`Qwen-Image-2512-WarpBit-T2.5`** | `v0.2` `T2.5-1024S-X10` + Block-0 Surgery | `7.30 GiB` *(8.06 GiB peak)* | Single **8 GB+** GPUs (`-80.8%` VRAM, cos `0.9960`!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-T2.5) |
+| **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125-bit` DiT H4 + AdaLN Protection | `7.26 GiB/expert` *(9.55 GiB peak)* | Single 12 GB+ GPUs (zero block offload) | [🤗 HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-H4) |
+| **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | `v0.2` `T2.5-1024S-X10` (0-LUT + All-40 XAttn H4) | `5.20 GiB/expert` *(~7.6 GiB peak)* | Single **8 GB+** GPUs (`5.1×` shrink, RMSE `17.27%`) | [🤗 HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) · [ModelScope](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-T2.5) |
+| **`LTX-2-19B-WarpBit-H4`** | `4.125-bit` Audio+Video Joint DiT | `9.50 GiB` *(10.80 GiB peak)* | Single 12 GB+ GPUs (+ 24kHz Stereo Audio) | [🤗 HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-H4) |
+| **`LTX-2-19B-WarpBit-T2.5`** | `v0.2` `T2.5-1024S-X10` Audio+Video Joint DiT | `7.09 GiB` *(~8.4 GiB peak)* | Single 10–12 GB+ GPUs (`24.03 dB` PSNR, `2.4×` faster!) | [🤗 HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) · [ModelScope](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-T2.5) |
+| **`HunyuanVideo-13B-WarpBit-H4`** | `4.125-bit` MMDiT H4 | `6.71 GiB` *(8.90 GiB peak)* | Single 12 GB+ GPUs (3.1 GiB spare) | [🤗 HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-H4) |
+| **`HunyuanVideo-13B-WarpBit-T2.5`** | `v0.2` `T2.5-1024S-X10` MMDiT | `5.27 GiB` *(~7.4 GiB peak)* | Single **8 GB+** GPUs (RMSE `15.70%`) | [🤗 HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) · [ModelScope](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-T2.5) |
 
 ---
 
@@ -171,13 +185,22 @@ warpbit serve /path/to/Qwen3.5-9B-H4-G128-GPTQ \
   --max-model-len 8192 \
   --language-model-only
 
-# Serve WarpBit-T2.5 (27B inside 12 GB VRAM)
-warpbit serve /path/to/Qwen3.5-27B-T2p5-LDLQ \
+# Serve WarpBit-T2.5 (27B inside 12 GB VRAM, 24.5 tok/s baseline)
+warpbit serve /path/to/Qwen3.5-27B-WarpBit-T2.5 \
   --host 0.0.0.0 --port 8000 \
   --max-model-len 4096 \
   --max-num-seqs 1 \
   --max-num-batched-tokens 512 \
   --gpu-memory-utilization 0.95 \
+  --language-model-only
+
+# Serve WarpBit-T2.5 + Native MTP Speculative Decoding (37.5–42.0 tok/s on RTX 3060 12 GB!)
+warpbit serve /path/to/Qwen3.5-27B-WarpBit-T2.5 \
+  --host 0.0.0.0 --port 8000 \
+  --speculative-config '{"method":"mtp","num_speculative_tokens":3}' \
+  --max-model-len 832 \
+  --max-num-seqs 1 \
+  --gpu-memory-utilization 0.90 \
   --language-model-only
 ```
 
