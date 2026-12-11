@@ -18,7 +18,7 @@ from diffusers import AutoencoderKLWan, UniPCMultistepScheduler, WanPipeline, Wa
 from diffusers.utils import export_to_video
 from transformers import AutoTokenizer, UMT5EncoderModel
 
-from warpbit.dit import clear_dit_scratch, load_warpbit_dit_into_module
+from warpbit.dit import clear_dit_scratch, clear_dit_warm_cache, enable_dit_warm_cache, load_warpbit_dit_into_module
 
 
 @torch.inference_mode()
@@ -84,6 +84,7 @@ def main() -> None:
     ap.add_argument("--boundary-ratio", type=float, default=0.875)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--dual-resident", action="store_true", help="Keep BOTH 14B experts in 12GB VRAM simultaneously (for T2.5!)")
+    ap.add_argument("--warm-cache-mb", type=float, default=0.0, help="Optional VRAM budget (MB) for zero-loss warm weight cache (e.g. 1200)")
     ap.add_argument("--out-mp4", default="/mnt/d/models_dit/wan22_a14b_warpbit_demo.mp4")
     ap.add_argument("--out-json", default="/mnt/d/models_dit/wan22_a14b_warpbit_telemetry.json")
     args = ap.parse_args()
@@ -180,7 +181,11 @@ def main() -> None:
             WanTransformer3DModel, args.high_ckpt, device=device, raw_dtype=dtype, config_dir=wan22_cfg / "transformer"
         )
         print(f"      High-Noise 14B loaded in {time.perf_counter()-t_ld:.1f}s -> VRAM = {info_h['allocated_gib']:.2f} GiB", flush=True)
+        if args.warm_cache_mb > 0:
+            wc = enable_dit_warm_cache(t_high, budget_mb=args.warm_cache_mb)
+            print(f"      [WarmCache High-14B] {wc}", flush=True)
         step_times_all += run_expert_steps(t_high, high_steps, args.guidance_scale, "High-14B")
+        clear_dit_warm_cache(t_high)
         del t_high
         clear_dit_scratch()
         gc.collect()
@@ -192,7 +197,11 @@ def main() -> None:
             WanTransformer3DModel, args.low_ckpt, device=device, raw_dtype=dtype, config_dir=wan22_cfg / "transformer_2"
         )
         print(f"      Low-Noise 14B loaded in {time.perf_counter()-t_ld:.1f}s -> VRAM = {info_l['allocated_gib']:.2f} GiB", flush=True)
+        if args.warm_cache_mb > 0:
+            wc = enable_dit_warm_cache(t_low, budget_mb=args.warm_cache_mb)
+            print(f"      [WarmCache Low-14B] {wc}", flush=True)
         step_times_all += run_expert_steps(t_low, low_steps, args.guidance_scale_2, "Low-14B")
+        clear_dit_warm_cache(t_low)
         del t_low
         clear_dit_scratch()
         gc.collect()
