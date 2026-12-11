@@ -339,6 +339,9 @@ def should_upgrade_to_h4_x10(name: str) -> bool:
     # 2. LTX-2 cross-modal audio<->video bridge attention (tiny parameter share, critical AV sync!)
     if "audio_to_video_attn." in lname or "video_to_audio_attn." in lname:
         return True
+    # 2b. Wan2.2 text cross-attention output projection across all blocks (prompt adherence anchor, +0.17 GiB/expert)
+    if lname.startswith("blocks.") and ".attn2.to_out.0." in lname:
+        return True
     # 3. First 2 blocks & last 4 blocks output projections
     if any(
         tag in lname
