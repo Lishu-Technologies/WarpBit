@@ -2,9 +2,9 @@
 
 # ⚡ WarpBit
 
-**Ultra-Low-Bit Register-Level CUDA Kernels for LLMs (vLLM), Video DiTs, & Flagship Image MMDiTs (Diffusers / ComfyUI)**
+**Ultra-Low-Bit Register-Level CUDA Kernels for LLMs, 1-Bit MoEs, Native Speech Omni Models, Flagship Image MMDiTs & Video DiTs**
 
-*Run **Qwen3.5-27B at up to `42.03 tok/s` (`38.78 tok/s` median)** inside a single **12 GB RTX 3060** via **2.5-bit Dual-Pipeline + Native MTP Speculative Decoding (`9.08 GiB` VRAM, shattering the `34.5 tok/s` memory-bandwidth wall!)**, **Qwen-Image-2512 (20B)** in **`7.30 GiB` (8 GB GPU zero-offload!)** and **`9.95 GiB` H4**, **Wan2.2-T2V-A14B (27B MoE)**, **Lightricks LTX-2 19B (Native Audio+Video)**, and **Tencent HunyuanVideo-13B** with **WarpBit v0.2 `T2.5-1024S-X10`** (98.34% of the 2.5-bit Shannon bound), and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
+*Complete **4-Modality (Text + Image + Video + Native Speech/Omni)** flagship compression on a single **8–12 GB RTX 3060**: run **Qwen4-35B-A3B (1-Bit MoE + Static CUDA Graph + Native MTP)** at **`54.7–62.3 tok/s` in `6.92 GiB` VRAM**, **Qwen3-Omni-30B-A3B (Full Speech-In / Speech-Out)** in **`9.19 GiB` (`0.00% CER`, zero offload)**, **Qwen3.5-27B (2.5-bit + Native MTP)** at up to **`42.03 tok/s` (`9.08 GiB`)**, **Qwen-Image-2512 (20B)** in **`7.30 GiB`**, and **Wan2.2 27B / LTX-2 19B / HunyuanVideo-13B** with **WarpBit v0.2 `T2.5-1024S-X10`** (98.34% Shannon)!*
 
 [![GitHub](https://img.shields.io/badge/GitHub-Code-181717?logo=github&labelColor=555555)](https://github.com/Lishu-Technologies/WarpBit)
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models-FFD21E?labelColor=555555)](https://huggingface.co/Jugan1996)
@@ -83,6 +83,20 @@ At `8.35 GiB` active weights on an RTX 3060 (`288 GB/s` practical `cudaMemcpy` c
 | **Native MTP (`k=3`, All-Round Best)** | `9.08 GiB` | `35.24 tok/s` | `39.74 tok/s` | **`34.16 tok/s`** | `40.53 tok/s` | **`37.49 tok/s`** | **`1.54×`** |
 | **Native MTP (`k=4`, Highest Peak)** | `9.08 GiB` | **`37.39 tok/s`** | **`40.18 tok/s`** | `30.93 tok/s` | **`42.03 tok/s`** | **`38.78 tok/s`** | **`1.59×` (Peak `1.71×`!)** |
 
+### 3. Extreme 1-Bit MoE: `Qwen4-35B-A3B-WarpBit-1Bit` (`54.7–62.3 tok/s` in `6.92 GiB` VRAM!)
+
+Compressing 33.02B routed MoE experts to **`1.00-bit` 1024-state 0-LUT NLFSR-Trellis (`1.125 b/w` w/ FP16 scale, `5.91 dB` = `98.2%` Shannon)** + Zero-VRAM `os.pread` PLE tables (`20.48B` in host/NVMe) + **End-to-End Static CUDA Graph + 1-Copy DeltaNet Rollback + Native MTP** runs **Qwen4-35B-A3B** on a single 12 GB RTX 3060 with **5.0+ GiB free VRAM**:
+
+| Mode (`B=1`, Single RTX 3060 12 GB) | GPU VRAM (incl. MTP) | Cold PLE Cache | Warm / Median | Peak Speed |
+| :--- | :---: | :---: | :---: | :---: |
+| **V6.1 Static CUDA Graph (`M=1`, no spec)** | **`6.917 GiB`** | **`54.50 tok/s`** | **`54.72 tok/s`** | `55.82 tok/s` *(Chinese)* |
+| **V6.1 Static CUDA Graph + Native MTP (`k=1`)** | **`6.917 GiB`** | — | **`57.57 tok/s`** | — |
+| **V6.1 Static CUDA Graph + Native MTP (`k=2`)** | **`6.917 GiB`** | — | — | **`62.34 tok/s`** *(Python, mean acc `2.48`)* |
+
+```bash
+python examples/run_qwen4_35b_1bit_12gb.py --ckpt-dir ./Qwen4-35B-A3B-WarpBit-1Bit
+```
+
 ---
 
 ## 🎬 WarpBit-DiT: Video & Flagship Image Generation (Qwen-Image-2512 20B / Wan2.2 27B / LTX-2 19B / HunyuanVideo-13B on 8–12 GB GPUs)
@@ -133,6 +147,24 @@ python examples/run_hunyuan13b_12gb.py --dit-ckpt ./Hunyuan13B-H4/transformer
 
 ---
 
+## 🎙️ WarpBit-Omni: End-to-End Speech-In / Speech-Out (`Qwen3-Omni-30B-A3B-WarpBit-T1.5` in `9.19 GiB` VRAM)
+
+Shrink the full **35.26B `Qwen3-Omni-30B-A3B-Instruct`** (`65.69 GiB BF16` → **`9.194 GiB`**, **`7.14×` shrink**) onto a single **12 GB RTX 3060** with **zero CPU offload** — keeping **AudioTower + Thinker 48L MoE (`T1.5-1024S`) + Talker 20L MoE (`T2.0-1024S`) + CodePredictor + Code2Wav 24 kHz Vocoder** permanently resident in **`9.241 GiB` VRAM (`9.86–9.95 GiB` peak)**:
+
+| End-to-End Verification Test (RTX 3060 12 GB) | Speed / Metric | Peak VRAM | Quality Verification |
+| :--- | :---: | :---: | :--- |
+| **Chinese 72-Char Long-Form Speech (`Chelsie`, 19.82s)** | Thinker **`18.94 tok/s`** · Audio **`RTF 1.21`** | **`9.874 GiB`** | **0.00% CER** *(72/72 chars verified by round-trip AudioTower ASR!)* |
+| **English Speech (`Ethan`, 3.50s)** | Audio **`RTF 1.21`** · Clean EOS | **`9.861 GiB`** | Studio-clear male voice & natural prosody |
+| **True Speech-In → Speech-Out (`Ethan` WAV → `Chelsie` WAV)** | Zero-text audio input → 3.90s voice reply | **`9.878 GiB`** | Full AudioTower → Thinker → Talker → Code2Wav loop |
+
+> **Acoustic-Safe 4-Tier Policy:** Protecting Talker's 144 tiny alignment/projection/attention/shared-expert layers (`+218 MiB`, containing `23σ` alignment outliers) in lossless BF16 while compressing Thinker experts (`T1.5-1024S`, `5.91 GiB`) and Talker experts (`T2.0-1024S`, `0.79 GiB`) yields **`0.00% CER`** speech intelligibility inside 12 GB VRAM.
+
+```bash
+python examples/run_qwen3_omni_12gb.py --ckpt-dir ./Qwen3-Omni-30B-A3B-WarpBit-T1.5 --speaker Chelsie --wav-out ./reply.wav
+```
+
+---
+
 ## Installation
 
 Requirements: Linux / WSL2, NVIDIA GPU (`sm_80` / `sm_86` / `sm_89` / `sm_90`), CUDA Toolkit (`nvcc`), PyTorch ≥ 2.3, vLLM ≥ 0.30.
@@ -155,10 +187,12 @@ warpbit doctor
 
 ## Pre-Quantized Checkpoints
 
-All **10 public checkpoints** follow the unified canonical naming `<BaseModel>-WarpBit-<Tier>` and are mirrored 1:1 on both **Hugging Face** and **ModelScope** (weights licensed under **Apache-2.0**):
+All **12 public checkpoints** across **Text, 1-Bit MoE, Image, Video, and Native Audio/Omni** follow the unified canonical naming `<BaseModel>-WarpBit-<Tier>` and are mirrored 1:1 on both **Hugging Face** and **ModelScope** (weights licensed under **Apache-2.0**):
 
 | Checkpoint | Format | GPU Weights | Target Hardware & Highlight | Links (HF / ModelScope) |
 | :--- | :---: | :---: | :---: | :---: |
+| **`Qwen4-35B-A3B-WarpBit-1Bit`** | **`1.125-bit` `T1.0-1024S` MoE + Static Graph + MTP** | **`6.92 GiB`** *(incl. MTP)* | Single **8–12 GB+** GPUs (**`54.7 → 62.3 tok/s`**!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-1Bit) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-1Bit) |
+| **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | **`4-Tier` `T1.5/T2.0/H4/BF16` Full Speech Omni** | **`9.19 GiB`** *(9.87 GiB peak)* | Single **12 GB+** GPUs (**`7.14×` shrink, `0.00% CER`**, Speech-In/Out!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
 | **`Qwen3.5-27B-WarpBit-T2.5`** | **`2.625-bit` 256-State Dual-Pipe + Native MTP** | **`8.28 GiB`** *(`9.08 GiB` w/ MTP)* | Single 12 GB+ GPUs (**`24.5 → 42.03 tok/s`** w/ MTP!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen3.5-27B-WarpBit-T2.5) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.5-27B-WarpBit-T2.5) |
 | **`Qwen3.5-9B-WarpBit-H4`** | `4.125-bit` H4-G128-GPTQ | `4.59 GiB` | 8–16 GB+ GPUs (`+55.5%` faster than AWQ-Marlin) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
 | **`Qwen-Image-2512-WarpBit-H4`** | `4.125-bit` Native BF16 + Block-0 Surgery | `9.95 GiB` *(10.70 GiB peak)* | Single 12 GB+ GPUs (`t=0.05` cos `0.9969`, zero grid!) | [🤗 HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
