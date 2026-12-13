@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear, WarpBitT25_1024SDiTLinear
+from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear, WarpBitT25_1024SDiTLinear, WarpBitV6F2DiTLinear
 from .quantize import StreamingSafetensorsReader
 
 
@@ -29,9 +29,9 @@ def _get_submodule(root: nn.Module, dotted_name: str) -> nn.Module:
 
 
 def _infer_quantized_modules(weight_map: dict[str, str], mode: str) -> set[str]:
-    """Detect all quantized linear prefixes (supports pure h4/t25/t25_1024s AND mixed-precision DiT_X10!)."""
+    """Detect all quantized linear prefixes (supports h4, h4_chirp, t25, t25_1024s, v6_f2_x10!)."""
     out: set[str] = set()
-    for suf in (".h4_qt", ".t25_u4", ".t1024_p"):
+    for suf in (".h4_qt", ".t25_u4", ".t1024_p", ".f2_p"):
         for k in weight_map:
             if k.endswith(suf):
                 out.add(k[: -len(suf)])
@@ -53,8 +53,24 @@ def patch_dit_module_from_safetensors(
     ckpt = Path(ckpt_dir)
     meta = json.loads((ckpt / "warpbit_dit_meta.json").read_text(encoding="utf-8"))
     mode = meta["mode"]
+    use_f2_chirp = meta.get("rotation") == "f2_chirp" or mode in ("h4_chirp", "v6_f2_x10")
+    f2_bits = int(meta.get("f2_bits") or 4)
     weight_map: dict[str, str] = meta["weight_map"]
     shards = meta["shards"]
+
+    vault_path = ckpt / "vault_key_384b.json"
+    if vault_path.exists():
+        from ..v6 import VaultKey
+        from .linear import _SCRATCH
+        vk = json.loads(vault_path.read_text(encoding="utf-8"))
+        VaultKey(
+            name=vk["name"],
+            p_ord=torch.tensor(vk["p_ord"], dtype=torch.uint8),
+            p_pos=torch.tensor(vk["p_pos"], dtype=torch.uint8),
+            c_phi=torch.tensor(vk["c_phi"], dtype=torch.int64),
+            digest=torch.tensor(vk["digest"], dtype=torch.uint8),
+        ).upload_to_gpu(device)
+        _SCRATCH.reset_f2_edge_cache()
 
     # Build optional remapped view (e.g. ComfyUI key prefix -> Diffusers key prefix)
     def map_key(k: str) -> str:
@@ -99,6 +115,23 @@ def patch_dit_module_from_safetensors(
                             out_features=rows,
                             has_bias=(prefix in has_bias_set),
                             device=target_device,
+                            use_f2_chirp=use_f2_chirp,
+                        )
+                        _set_submodule(model, mprefix, mod)
+                        swapped.add(mprefix)
+                elif k.endswith(".f2_sc"):
+                    prefix = k[: -len(".f2_sc")]
+                    mprefix = map_key(prefix)
+                    if mprefix not in swapped:
+                        s_t = f.get_tensor(k)
+                        rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
+                        in_f = groups * 128
+                        mod = WarpBitV6F2DiTLinear(
+                            in_features=in_f,
+                            out_features=rows,
+                            bits=f2_bits,
+                            has_bias=(prefix in has_bias_set),
+                            device=target_device,
                         )
                         _set_submodule(model, mprefix, mod)
                         swapped.add(mprefix)
@@ -138,7 +171,7 @@ def patch_dit_module_from_safetensors(
                 t = f.get_tensor(k)
                 # Quantized buffer?
                 handled = False
-                for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".t1024_p", ".t1024_s0", ".t1024_sc"):
+                for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".t1024_p", ".t1024_s0", ".t1024_sc", ".f2_p", ".f2_s0", ".f2_sc"):
                     if k.endswith(suf):
                         prefix = k[: -len(suf)]
                         mprefix = map_key(prefix)

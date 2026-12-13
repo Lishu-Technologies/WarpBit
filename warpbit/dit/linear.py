@@ -26,8 +26,16 @@ class _DiTScratchPool:
         self._w_buf: torch.Tensor | None = None
         self._w_bf16_buf: torch.Tensor | None = None
         self._x_buf: torch.Tensor | None = None
+        self._x_bf16_buf: torch.Tensor | None = None
+        self._fast_fp16_acc: bool = False
+        self._rot_cache_src: torch.Tensor | None = None
+        self._rot_cache_key: tuple | None = None
+        self._rot_cache_val: tuple[torch.Tensor, torch.Tensor | None] | None = None
+        self._f2_edge_cache: dict[tuple[torch.device, int], torch.Tensor] = {}
         self._h128_f16: dict[torch.device, torch.Tensor] = {}
         self._h128_bf16: dict[torch.device, torch.Tensor] = {}
+        self._chirp128_f16: dict[torch.device, torch.Tensor] = {}
+        self._chirp128_bf16: dict[torch.device, torch.Tensor] = {}
         self._ih_lut_f16: dict[torch.device, torch.Tensor] = {}
         self._h4_shifts: dict[torch.device, torch.Tensor] = {}
         self._native_h4_ok: bool | None = None
@@ -81,6 +89,22 @@ class _DiTScratchPool:
             self._x_buf = torch.empty(need, dtype=torch.float16, device=device)
         return self._x_buf[:need].view(m, k)
 
+    def get_x_bf16(self, m: int, k: int, device: torch.device) -> torch.Tensor:
+        need = m * k
+        if self._x_bf16_buf is None or self._x_bf16_buf.device != device or self._x_bf16_buf.numel() < need:
+            self._x_bf16_buf = torch.empty(need, dtype=torch.bfloat16, device=device)
+        return self._x_bf16_buf[:need].view(m, k)
+
+    def get_f2_edge(self, bits: int, device: torch.device) -> torch.Tensor:
+        key = (device, bits)
+        if key not in self._f2_edge_cache:
+            from ..v6._ext import get_f2v3_ext
+            self._f2_edge_cache[key] = get_f2v3_ext().build_f2_edge_cache(bits).to(device)
+        return self._f2_edge_cache[key]
+
+    def reset_f2_edge_cache(self) -> None:
+        self._f2_edge_cache.clear()
+
     def get_h128_f16(self, device: torch.device) -> torch.Tensor:
         if device not in self._h128_f16:
             H = torch.tensor([[1.0]], device=device, dtype=torch.float32)
@@ -96,6 +120,28 @@ class _DiTScratchPool:
                 H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
             self._h128_bf16[device] = (H / math.sqrt(128.0)).to(torch.bfloat16).contiguous()
         return self._h128_bf16[device]
+
+    def _build_chirp128_f32(self, device: torch.device) -> torch.Tensor:
+        H = torch.tensor([[1.0]], device=device, dtype=torch.float32)
+        while H.size(0) < 128:
+            H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
+        H = H / math.sqrt(128.0)
+        signs = [
+            -1.0 if ((((i >> 0) & 1) & ((i >> 1) & 1)) ^ (((i >> 2) & 1) & ((i >> 3) & 1)) ^ (((i >> 4) & 1) & ((i >> 5) & 1)) ^ ((i >> 6) & 1)) else 1.0
+            for i in range(128)
+        ]
+        d = torch.tensor(signs, device=device, dtype=torch.float32)
+        return ((H * d.unsqueeze(0)) @ H).contiguous()
+
+    def get_f2_chirp_f16(self, device: torch.device) -> torch.Tensor:
+        if device not in self._chirp128_f16:
+            self._chirp128_f16[device] = self._build_chirp128_f32(device).to(torch.float16).contiguous()
+        return self._chirp128_f16[device]
+
+    def get_f2_chirp_bf16(self, device: torch.device) -> torch.Tensor:
+        if device not in self._chirp128_bf16:
+            self._chirp128_bf16[device] = self._build_chirp128_f32(device).to(torch.bfloat16).contiguous()
+        return self._chirp128_bf16[device]
 
     def get_h4_shifts(self, device: torch.device) -> torch.Tensor:
         if device not in self._h4_shifts:
@@ -118,9 +164,24 @@ class _DiTScratchPool:
         self._w_buf = None
         self._w_bf16_buf = None
         self._x_buf = None
+        self._x_bf16_buf = None
+        self._rot_cache_src = None
+        self._rot_cache_key = None
+        self._rot_cache_val = None
 
 
 _SCRATCH = _DiTScratchPool()
+
+
+def set_dit_fast_fp16_acc(enabled: bool = True) -> None:
+    """Enable GeForce Full-Rate Tensor Core FP16-accumulate GEMM (1.60x faster on RTX 30/40/50!)
+    with automatic dynamic-range rescaling guard (max(|x|)<=8.0) so BF16 MMDiT spikes never overflow FP16!"""
+    _SCRATCH._fast_fp16_acc = bool(enabled)
+    if hasattr(torch.backends.cuda.matmul, "allow_fp16_accumulation"):
+        torch.backends.cuda.matmul.allow_fp16_accumulation = bool(enabled)
+    _SCRATCH._rot_cache_src = None
+    _SCRATCH._rot_cache_key = None
+    _SCRATCH._rot_cache_val = None
 
 
 def clear_dit_scratch() -> None:
@@ -128,18 +189,76 @@ def clear_dit_scratch() -> None:
     _SCRATCH.clear()
 
 
-def _prep_fp16_with_guard(x_2d: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+def _prep_fp16_with_guard(x_2d: torch.Tensor, max_val: float = 16.0) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Convert activations to contiguous FP16 with automatic dynamic-range rescaling.
 
-    Caps input max-abs at 16.0 before FP16 FWHT + GEMM so even deep BF16 MMDiT layers
-    (e.g. HunyuanVideo/FLUX text MLP spikes >400) never overflow FP16's 65504 output ceiling!
+    Caps input max-abs at `max_val` before FP16 F2-Chirp/FWHT + GEMM so even deep BF16 MMDiT layers
+    (e.g. HunyuanVideo/Qwen-Image/FLUX text MLP spikes >400) never overflow FP16's 65504 ceiling!
     """
     if x_2d.dtype == torch.float16:
         return x_2d.contiguous(), None
     amax = x_2d.abs().amax()
-    scale = torch.where(amax > 16.0, amax / 16.0, torch.ones_like(amax))
+    scale = torch.where(amax > max_val, amax / max_val, torch.ones_like(amax))
     x_f16 = (x_2d / scale).to(torch.float16).contiguous()
     return x_f16, scale
+
+
+def _get_rotated_fp16_cached(
+    x_2d: torch.Tensor,
+    use_f2_chirp: bool,
+    max_val: float = 8.0,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Rotate `x_2d` -> FP16 with dynamic-range guard, reusing cached rotation across Q/K/V & gate/up!"""
+    m, k = x_2d.shape
+    cache_ok = (m * k) <= (64 * 1024 * 1024)
+    key = (x_2d.data_ptr(), m, k, x_2d.dtype, x_2d.stride(), use_f2_chirp, max_val)
+    if cache_ok and _SCRATCH._rot_cache_src is not None and _SCRATCH._rot_cache_key == key and _SCRATCH._rot_cache_val is not None:
+        return _SCRATCH._rot_cache_val
+    _SCRATCH._rot_cache_src = None
+    _SCRATCH._rot_cache_key = None
+    _SCRATCH._rot_cache_val = None
+    x_f16, dyn_scale = _prep_fp16_with_guard(x_2d, max_val=max_val)
+    if x_2d.is_cuda and _SCRATCH.has_native_h4():
+        lib = get_h4_lib()
+        stream = torch.cuda.current_stream(x_2d.device).cuda_stream
+        x_rot = torch.empty_like(x_f16) if cache_ok else _SCRATCH.get_x(m, k, x_2d.device)
+        if use_f2_chirp and hasattr(lib, "launch_h4_f2chirp128_fp16"):
+            lib.launch_h4_f2chirp128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
+        else:
+            lib.launch_h4_fwht128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
+    else:
+        R_f16 = _SCRATCH.get_f2_chirp_f16(x_2d.device) if use_f2_chirp else _SCRATCH.get_h128_f16(x_2d.device)
+        x_rot = torch.matmul(x_f16.view(m, k // 128, 128), R_f16).view(m, k)
+    if cache_ok:
+        _SCRATCH._rot_cache_src = x_2d
+        _SCRATCH._rot_cache_key = key
+        _SCRATCH._rot_cache_val = (x_rot, dyn_scale)
+    return x_rot, dyn_scale
+
+
+def _get_rotated_bf16_cached(x_2d: torch.Tensor, use_f2_chirp: bool) -> torch.Tensor:
+    """Rotate BF16 `x_2d` in native BF16, reusing cached rotation across Q/K/V & gate/up!"""
+    m, k = x_2d.shape
+    cache_ok = (m * k) <= (64 * 1024 * 1024)
+    key = (x_2d.data_ptr(), m, k, x_2d.dtype, x_2d.stride(), use_f2_chirp, "bf16")
+    if cache_ok and _SCRATCH._rot_cache_src is not None and _SCRATCH._rot_cache_key == key and _SCRATCH._rot_cache_val is not None:
+        return _SCRATCH._rot_cache_val[0]
+    _SCRATCH._rot_cache_src = None
+    _SCRATCH._rot_cache_key = None
+    _SCRATCH._rot_cache_val = None
+    if use_f2_chirp and x_2d.is_cuda and _SCRATCH.has_native_h4() and hasattr(get_h4_lib(), "launch_h4_f2chirp128_bf16"):
+        lib = get_h4_lib()
+        x_c = x_2d.contiguous()
+        x_rot = torch.empty_like(x_c)
+        lib.launch_h4_f2chirp128_bf16(x_c.data_ptr(), x_rot.data_ptr(), m, k, torch.cuda.current_stream(x_2d.device).cuda_stream)
+    else:
+        R_bf = _SCRATCH.get_f2_chirp_bf16(x_2d.device) if use_f2_chirp else _SCRATCH.get_h128_bf16(x_2d.device)
+        x_rot = torch.matmul(x_2d.view(m, k // 128, 128), R_bf).view(m, k)
+    if cache_ok:
+        _SCRATCH._rot_cache_src = x_2d
+        _SCRATCH._rot_cache_key = key
+        _SCRATCH._rot_cache_val = (x_rot, None)
+    return x_rot
 
 
 def _fwht128_torch(x_f16: torch.Tensor) -> torch.Tensor:
@@ -199,12 +318,14 @@ class WarpBitH4DiTLinear(nn.Module):
         out_features: int,
         has_bias: bool = True,
         device: torch.device | str | None = None,
+        use_f2_chirp: bool = False,
     ) -> None:
         super().__init__()
         if out_features % 16 != 0 or in_features % 128 != 0:
             raise ValueError(f"WarpBitH4DiTLinear requires rows%16==0 and k%128==0, got {(out_features, in_features)}")
         self.in_features = int(in_features)
         self.out_features = int(out_features)
+        self.use_f2_chirp = bool(use_f2_chirp)
         self.register_buffer(
             "h4_qt",
             torch.empty((out_features // 16, in_features // 128, 2, 32, 4), dtype=torch.int32, device=device),
@@ -248,17 +369,52 @@ class WarpBitH4DiTLinear(nn.Module):
         m = x.numel() // k
         x_2d = x.reshape(m, k)
 
+        if orig_dtype == torch.bfloat16 and _SCRATCH._fast_fp16_acc:
+            x_rot, dyn_scale = _get_rotated_fp16_cached(x_2d, self.use_f2_chirp, max_val=8.0)
+            w_f16 = self._warm_w_fp16 if (self._warm_w_fp16 is not None and self._warm_w_fp16.dtype == torch.float16) else self._decode_weights_fp16(x.device)
+            if self.bias is not None:
+                b_f16 = (self.bias.to(torch.float32) / dyn_scale.to(torch.float32)).to(torch.float16) if dyn_scale is not None else self.bias.to(torch.float16)
+                y = F.linear(x_rot, w_f16, b_f16)
+            else:
+                y = F.linear(x_rot, w_f16, None)
+            y = y.to(torch.bfloat16) * dyn_scale.to(torch.bfloat16) if dyn_scale is not None else y.to(torch.bfloat16)
+            return y.reshape(*orig_shape[:-1], rows)
+
         if orig_dtype == torch.bfloat16:
-            # Native BF16 path: full FP32 exponent range (1e-38..3e+38) -> ZERO underflow/overflow on extreme MMDiT spikes!
-            H_bf = _SCRATCH.get_h128_bf16(x.device)
-            x_rot = torch.matmul(x_2d.view(m, k // 128, 128), H_bf).view(m, k)
-            w_fp16 = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
-            w_bf = _SCRATCH.get_w_bf16(rows, k, x.device)
-            w_bf.copy_(w_fp16)
-            y = F.linear(x_rot, w_bf, None)
+            x_rot = _get_rotated_bf16_cached(x_2d, self.use_f2_chirp)
+            b_bf = None
+            if self.bias is not None:
+                if self.bias.dtype != torch.bfloat16:
+                    self.bias = self.bias.to(torch.bfloat16)
+                b_bf = self.bias
+            if self._warm_w_fp16 is not None:
+                w_use = self._warm_w_fp16 if self._warm_w_fp16.dtype == torch.bfloat16 else self._warm_w_fp16.to(torch.bfloat16)
+                y = F.linear(x_rot, w_use, b_bf)
+            elif x.is_cuda and _SCRATCH.has_native_h4() and hasattr(get_h4_lib(), "launch_h4_decode_from_tiled_bf16"):
+                lib = get_h4_lib()
+                w_bf = _SCRATCH.get_w_bf16(rows, k, x.device)
+                lib.launch_h4_decode_from_tiled_bf16(
+                    self.h4_qt.data_ptr(), self.h4_s.data_ptr(), w_bf.data_ptr(), rows, k,
+                    torch.cuda.current_stream(x.device).cuda_stream,
+                )
+                y = F.linear(x_rot, w_bf, b_bf)
+            else:
+                w_fp16 = self._decode_weights_fp16(x.device)
+                y = F.linear(x_rot, w_fp16.to(torch.bfloat16), b_bf)
+            return y.reshape(*orig_shape[:-1], rows)
         else:
             x_f16, dyn_scale = _prep_fp16_with_guard(x_2d)
-            if x.is_cuda and _SCRATCH.has_native_h4():
+            if self.use_f2_chirp:
+                if x.is_cuda and _SCRATCH.has_native_h4() and hasattr(get_h4_lib(), "launch_h4_f2chirp128_fp16"):
+                    lib = get_h4_lib()
+                    x_rot = _SCRATCH.get_x(m, k, x.device)
+                    lib.launch_h4_f2chirp128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, torch.cuda.current_stream(x.device).cuda_stream)
+                else:
+                    R_f16 = _SCRATCH.get_f2_chirp_f16(x.device)
+                    x_rot = torch.matmul(x_f16.view(m, k // 128, 128), R_f16).view(m, k)
+                w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_fp16(x.device)
+                y = F.linear(x_rot, w_buf, None)
+            elif x.is_cuda and _SCRATCH.has_native_h4():
                 lib = get_h4_lib()
                 stream = torch.cuda.current_stream(x.device).cuda_stream
                 x_rot = _SCRATCH.get_x(m, k, x.device)
@@ -483,6 +639,113 @@ class WarpBitT25_1024SDiTLinear(nn.Module):
         return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}, bits=2.50-1024S-0LUT"
 
 
+class WarpBitV6F2DiTLinear(nn.Module):
+    """WarpBit v0.6 F2-Chirp + 384B Native64 Vault F2-FastReg-v3 drop-in Linear for DiTs."""
+
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        bits: int = 4,
+        has_bias: bool = True,
+        device: torch.device | str | None = None,
+    ) -> None:
+        super().__init__()
+        if out_features % 16 != 0 or in_features % 128 != 0:
+            raise ValueError(f"WarpBitV6F2DiTLinear requires rows%16==0 and k%128==0, got {(out_features, in_features)}")
+        self.in_features = int(in_features)
+        self.out_features = int(out_features)
+        self.bits = int(bits)
+        self.wpg = int(bits) * 2
+        groups = in_features // 128
+        self.register_buffer("f2_p", torch.empty((out_features, groups, self.wpg), dtype=torch.int32, device=device))
+        self.register_buffer("f2_s0", torch.empty((out_features, groups), dtype=torch.int16, device=device))
+        self.register_buffer("f2_sc", torch.empty((out_features, groups), dtype=torch.float16, device=device))
+        if has_bias:
+            self.register_buffer("bias", torch.zeros(out_features, dtype=torch.float16, device=device))
+        else:
+            self.register_buffer("bias", None)
+        self._warm_w_fp16: torch.Tensor | None = None
+
+    def clear_warm_cache(self) -> None:
+        self._warm_w_fp16 = None
+
+    def _decode_weights_into(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+        from ..v6._ext import get_f2v3_ext
+        ext = get_f2v3_ext()
+        rows, k = self.out_features, self.in_features
+        edge = _SCRATCH.get_f2_edge(self.bits, device)
+        w_buf = _SCRATCH.get_w_bf16(rows, k, device) if dtype == torch.bfloat16 else _SCRATCH.get_w(rows, k, device)
+        ext.f2_decode_fast_into(
+            self.f2_p.view(-1, self.wpg),
+            self.f2_s0.view(-1),
+            self.f2_sc.view(-1),
+            edge,
+            w_buf,
+            self.bits,
+        )
+        return w_buf
+
+    def warm_cache_weights(self) -> int:
+        w = self._decode_weights_into(self.f2_sc.device, torch.float16)
+        self._warm_w_fp16 = w.clone()
+        return self._warm_w_fp16.numel() * self._warm_w_fp16.element_size()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        orig_shape = x.shape
+        orig_dtype = x.dtype
+        k = self.in_features
+        rows = self.out_features
+        m = x.numel() // k
+        x_2d = x.reshape(m, k)
+        if orig_dtype == torch.bfloat16 and _SCRATCH._fast_fp16_acc:
+            x_rot, dyn_scale = _get_rotated_fp16_cached(x_2d, True, max_val=8.0)
+            w_f16 = self._warm_w_fp16 if (self._warm_w_fp16 is not None and self._warm_w_fp16.dtype == torch.float16) else self._decode_weights_into(x.device, torch.float16)
+            if self.bias is not None:
+                b_f16 = (self.bias.to(torch.float32) / dyn_scale.to(torch.float32)).to(torch.float16) if dyn_scale is not None else self.bias.to(torch.float16)
+                y = F.linear(x_rot, w_f16, b_f16)
+            else:
+                y = F.linear(x_rot, w_f16, None)
+            y = y.to(torch.bfloat16) * dyn_scale.to(torch.bfloat16) if dyn_scale is not None else y.to(torch.bfloat16)
+            return y.reshape(*orig_shape[:-1], rows)
+
+        if orig_dtype == torch.bfloat16:
+            x_rot = _get_rotated_bf16_cached(x_2d, True)
+            b_bf = None
+            if self.bias is not None:
+                if self.bias.dtype != torch.bfloat16:
+                    self.bias = self.bias.to(torch.bfloat16)
+                b_bf = self.bias
+            if self._warm_w_fp16 is not None:
+                w_use = self._warm_w_fp16 if self._warm_w_fp16.dtype == torch.bfloat16 else self._warm_w_fp16.to(torch.bfloat16)
+                y = F.linear(x_rot, w_use, b_bf)
+            else:
+                w_bf = self._decode_weights_into(x.device, torch.bfloat16)
+                y = F.linear(x_rot, w_bf, b_bf)
+            return y.reshape(*orig_shape[:-1], rows)
+        else:
+            x_f16, dyn_scale = _prep_fp16_with_guard(x_2d)
+            if x.is_cuda and _SCRATCH.has_native_h4() and hasattr(get_h4_lib(), "launch_h4_f2chirp128_fp16"):
+                lib = get_h4_lib()
+                x_rot = _SCRATCH.get_x(m, k, x.device)
+                lib.launch_h4_f2chirp128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, torch.cuda.current_stream(x.device).cuda_stream)
+            else:
+                R_f16 = _SCRATCH.get_f2_chirp_f16(x.device)
+                x_rot = torch.matmul(x_f16.view(m, k // 128, 128), R_f16).view(m, k)
+            w_buf = self._warm_w_fp16 if self._warm_w_fp16 is not None else self._decode_weights_into(x.device, torch.float16)
+            y = F.linear(x_rot, w_buf, None)
+            if dyn_scale is not None:
+                y = y.to(orig_dtype) * dyn_scale.to(orig_dtype)
+            elif orig_dtype != torch.float16:
+                y = y.to(orig_dtype)
+        if self.bias is not None:
+            y = y + self.bias.to(y.dtype)
+        return y.reshape(*orig_shape[:-1], rows)
+
+    def extra_repr(self) -> str:
+        return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}, bits={self.bits/2.0:.2f}-F2FastReg-v6"
+
+
 @torch.inference_mode()
 def enable_dit_warm_cache(model: nn.Module, budget_mb: float = 512.0) -> dict:
     """Cache decoded Hadamard-domain FP16 weights of the largest WarpBit-DiT layers within `budget_mb` VRAM.
@@ -492,11 +755,11 @@ def enable_dit_warm_cache(model: nn.Module, budget_mb: float = 512.0) -> dict:
     budget_bytes = int(budget_mb * 1024 * 1024)
     cands = []
     for name, mod in model.named_modules():
-        if isinstance(mod, (WarpBitH4DiTLinear, WarpBitT25_1024SDiTLinear)):
+        if isinstance(mod, (WarpBitH4DiTLinear, WarpBitT25_1024SDiTLinear, WarpBitV6F2DiTLinear)):
             mod.clear_warm_cache()
             nbytes = mod.out_features * mod.in_features * 2
-            # Prioritize T2.5-1024S (higher decode cost) then largest matrices
-            priority = (1 if isinstance(mod, WarpBitT25_1024SDiTLinear) else 0, nbytes)
+            # Prioritize low-bit trellis (higher decode cost) then largest matrices
+            priority = (1 if isinstance(mod, (WarpBitT25_1024SDiTLinear, WarpBitV6F2DiTLinear)) else 0, nbytes)
             cands.append((priority, nbytes, name, mod))
     cands.sort(key=lambda x: x[0], reverse=True)
     used = 0
@@ -510,5 +773,5 @@ def enable_dit_warm_cache(model: nn.Module, budget_mb: float = 512.0) -> dict:
 
 def clear_dit_warm_cache(model: nn.Module) -> None:
     for mod in model.modules():
-        if isinstance(mod, (WarpBitH4DiTLinear, WarpBitT25_1024SDiTLinear)):
+        if isinstance(mod, (WarpBitH4DiTLinear, WarpBitT25_1024SDiTLinear, WarpBitV6F2DiTLinear)):
             mod.clear_warm_cache()

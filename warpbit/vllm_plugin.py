@@ -25,13 +25,31 @@ _TMP_BUF_H4 = None
 _PREFILL_BUF_H4 = None
 _TMP_BUF_T25 = None
 _PREFILL_BUF_T25 = None
+_CHIRP128_F16: dict[torch.device, torch.Tensor] = {}
+
+
+def _get_chirp128_f16(device: torch.device) -> torch.Tensor:
+    if device not in _CHIRP128_F16:
+        H = torch.tensor([[1.0]], device=device, dtype=torch.float32)
+        while H.size(0) < 128:
+            H = torch.cat([torch.cat([H, H], dim=1), torch.cat([H, -H], dim=1)], dim=0)
+        H = H / (128.0 ** 0.5)
+        signs = [
+            -1.0 if ((((i >> 0) & 1) & ((i >> 1) & 1)) ^ (((i >> 2) & 1) & ((i >> 3) & 1)) ^ (((i >> 4) & 1) & ((i >> 5) & 1)) ^ ((i >> 6) & 1)) else 1.0
+            for i in range(128)
+        ]
+        d = torch.tensor(signs, device=device, dtype=torch.float32)
+        _CHIRP128_F16[device] = ((H * d.unsqueeze(0)) @ H).to(torch.float16).contiguous()
+    return _CHIRP128_F16[device]
 
 
 def detect_checkpoint_format(model_dir: str | Path) -> str | None:
-    """Return 'h4', 't25', 't25_1024s', or None for a local checkpoint directory."""
+    """Return 'h4', 't25', 't25_1024s', 'v6_f2', or None for a local checkpoint directory."""
     p = Path(model_dir)
     if not p.is_dir():
         return None
+    if (p / "warpbit_v6_meta.json").exists() and (p / "layers" / "layer_00.safetensors").exists():
+        return "v6_f2"
     if (p / "h4_part1.safetensors").exists() and (p / "h4_part2.safetensors").exists():
         return "h4"
     if (p / "lm_head_h4.safetensors").exists() and (p / "layers" / "layer_00.safetensors").exists():
@@ -40,6 +58,8 @@ def detect_checkpoint_format(model_dir: str | Path) -> str | None:
         with safe_open(p / "layers" / "layer_00.safetensors", framework="pt", device="cpu") as f:
             if any(k.endswith(".t1024_p") for k in f.keys()):
                 return "t25_1024s"
+            if any(k.endswith(".f2_packed_T") for k in f.keys()):
+                return "v6_f2"
         return "t25"
     return None
 
@@ -93,11 +113,12 @@ def _choose_t25_cfg(rows: int, k: int) -> tuple[int, int]:
 
 
 class WarpBitH4LinearMethod:
-    """Drop-in vLLM LinearMethod for WarpBit H4-G128 (FWHT-128 + zero-LUT Tensor Core)."""
+    """Drop-in vLLM LinearMethod for WarpBit H4-G128 (FWHT-128 or v0.6 F2-Chirp + zero-LUT Tensor Core)."""
 
-    def __init__(self, rows: int, k: int):
+    def __init__(self, rows: int, k: int, use_f2_chirp: bool = False):
         self.rows = rows
         self.k = k
+        self.use_f2_chirp = bool(use_f2_chirp)
 
     def apply(self, layer, x: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
         lib = get_h4_lib()
@@ -111,17 +132,27 @@ class WarpBitH4LinearMethod:
         m = int(x2d.size(0))
         stream = torch.cuda.current_stream().cuda_stream
 
-        x_h = torch.empty_like(x2d)
-        lib.launch_h4_fwht128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
+        if self.use_f2_chirp:
+            if hasattr(lib, "launch_h4_f2chirp128_fp16"):
+                x_h = torch.empty_like(x2d)
+                lib.launch_h4_f2chirp128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
+            else:
+                R_f16 = _get_chirp128_f16(x.device)
+                x_h = torch.matmul(x2d.view(m, self.k // 128, 128), R_f16).view(m, self.k).contiguous()
+        else:
+            x_h = torch.empty_like(x2d)
+            lib.launch_h4_fwht128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
 
-        if m <= 8:
+        if m <= 32:
             y = torch.empty((m, self.rows), device=x.device, dtype=torch.float16)
-            split, warps, rt = _choose_h4_cfg(self.rows, self.k, m)
-            lib.launch_h4_project_fp16(
-                layer.h4_qt.data_ptr(), layer.h4_s.data_ptr(),
-                x_h.data_ptr(), y.data_ptr(), tmp_buf.data_ptr(),
-                self.rows, self.k, m, split, warps, rt, stream,
-            )
+            for m0 in range(0, m, 8):
+                m1 = min(m, m0 + 8)
+                split, warps, rt = _choose_h4_cfg(self.rows, self.k, m1 - m0)
+                lib.launch_h4_project_fp16(
+                    layer.h4_qt.data_ptr(), layer.h4_s.data_ptr(),
+                    x_h[m0:m1].data_ptr(), y[m0:m1].data_ptr(), tmp_buf.data_ptr(),
+                    self.rows, self.k, m1 - m0, split, warps, rt, stream,
+                )
         else:
             need = self.rows * self.k
             if need <= prefill_buf.numel():
@@ -297,11 +328,12 @@ class WarpBitT25_1024SLinearMethod:
 
 
 class WarpBitH4LmHeadMethod:
-    """4.125-bit H4-G128 Tensor Core operator for large-vocab lm_head."""
+    """4.125-bit H4-G128 Tensor Core operator for large-vocab lm_head (FWHT-128 or v0.6 F2-Chirp)."""
 
-    def __init__(self, rows: int, k: int):
+    def __init__(self, rows: int, k: int, use_f2_chirp: bool = False):
         self.rows = rows
         self.k = k
+        self.use_f2_chirp = bool(use_f2_chirp)
 
     def apply(self, layer, x: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
         lh = get_h4_lib()
@@ -315,8 +347,16 @@ class WarpBitH4LmHeadMethod:
         m = int(x2d.size(0))
         stream = torch.cuda.current_stream().cuda_stream
 
-        x_h = torch.empty_like(x2d)
-        lh.launch_h4_fwht128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
+        if self.use_f2_chirp:
+            if hasattr(lh, "launch_h4_f2chirp128_fp16"):
+                x_h = torch.empty_like(x2d)
+                lh.launch_h4_f2chirp128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
+            else:
+                R_f16 = _get_chirp128_f16(x.device)
+                x_h = torch.matmul(x2d.view(m, self.k // 128, 128), R_f16).view(m, self.k).contiguous()
+        else:
+            x_h = torch.empty_like(x2d)
+            lh.launch_h4_fwht128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
         y = torch.empty((m, self.rows), device=x.device, dtype=torch.float16)
         for m0 in range(0, m, 8):
             m1 = min(m, m0 + 8)
@@ -329,6 +369,80 @@ class WarpBitH4LmHeadMethod:
             y = y + bias
         out = y.view(*orig_shape[:-1], self.rows)
         return out if out.dtype == x.dtype else out.to(x.dtype)
+
+
+class WarpBitV6F2LinearMethod:
+    """Drop-in vLLM LinearMethod for WarpBit v0.6 F2-Chirp + 384B Vault F2-FastReg-v3 + Optional KL Tangent."""
+
+    def __init__(self, rows: int, k: int, bits: int, edge_u32: torch.Tensor):
+        self.rows = rows
+        self.k = k
+        self.n_groups = k // 128
+        self.bits = bits
+        self.wpg = bits * 2
+        self.edge_u32 = edge_u32
+
+    def apply(self, layer, x: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
+        from warpbit.v6._ext import get_f2v3_ext
+        ext = get_f2v3_ext()
+        lh = get_h4_lib()
+        _, prefill_buf = _ensure_t25_scratch(x.device)
+        orig_shape = x.shape
+        orig_dtype = x.dtype
+        x2d = x.reshape(-1, self.k)
+        if x2d.dtype != torch.float16:
+            x2d = x2d.to(torch.float16)
+        if not x2d.is_contiguous():
+            x2d = x2d.contiguous()
+        m = int(x2d.size(0))
+        stream = torch.cuda.current_stream().cuda_stream
+
+        # Zero-SMEM Register-Only F2-Chirp (~3.5 us, 8x faster than cuBLAS bmm!)
+        x_rot = torch.empty_like(x2d)
+        lh.launch_h4_f2chirp128_fp16(x2d.data_ptr(), x_rot.data_ptr(), m, self.k, stream)
+
+        if m <= 4:
+            # v5 Ampere 64KB SMEM-Resident Edge-Table GEMV (2.43x faster than v4, 4.1x faster than cuBLAS BF16!)
+            if hasattr(ext, "fused_gemv_v5_smem_fp16") and self.rows >= 2048:
+                ilp = 4 if self.rows >= 10240 else 2
+                split_k = min(self.n_groups, 8 if self.rows >= 24576 else (12 if self.n_groups >= 96 else 16))
+                split_k = max(1, split_k)
+                gemv_fn = lambda xv: ext.fused_gemv_v5_smem_fp16(
+                    layer.f2_packed_T, layer.f2_s0_T, layer.f2_sc_T,
+                    xv, self.edge_u32, self.rows, self.n_groups, self.bits, split_k, ilp, 512,
+                )
+            else:
+                ilp = 2 if self.rows >= 4096 else 1
+                split_k = 4 if self.n_groups >= 32 else 2
+                gemv_fn = lambda xv: ext.fused_gemv_v4_fp16(
+                    layer.f2_packed_T, layer.f2_s0_T, layer.f2_sc_T,
+                    xv, self.edge_u32, self.rows, self.n_groups, self.bits, split_k, ilp,
+                )
+            if m == 1:
+                y = gemv_fn(x_rot[0]).unsqueeze(0)
+            else:
+                y = torch.stack([gemv_fn(x_rot[b]) for b in range(m)], dim=0)
+        else:
+            # Zero-Permute Direct Transposed FP16 Unpack into shared prefill_buf!
+            y = torch.empty((m, self.rows), device=x.device, dtype=torch.float16)
+            max_chunk = min(self.rows, max(256, (prefill_buf.numel() // self.k) & ~15))
+            for r0 in range(0, self.rows, max_chunk):
+                rc = min(max_chunk, self.rows - r0)
+                w_f16 = prefill_buf[: rc * self.k].view(rc, self.k)
+                ext.f2_decode_T_rows_fp16_into(
+                    layer.f2_packed_T, layer.f2_s0_T, layer.f2_sc_T,
+                    self.edge_u32, w_f16, r0, rc, self.bits,
+                )
+                torch.matmul(x_rot, w_f16.t(), out=y[:, r0 : r0 + rc])
+
+        if hasattr(layer, "tangent_A") and layer.tangent_A is not None:
+            corr = F.linear(F.linear(x2d, layer.tangent_B), layer.tangent_A)
+            y = y + corr
+
+        if bias is not None:
+            y = y + bias.to(torch.float16)
+        out = y.view(*orig_shape[:-1], self.rows)
+        return out if out.dtype == orig_dtype else out.to(orig_dtype)
 
 
 class WarpBitZeroCopyEmbedMethod:
@@ -409,6 +523,11 @@ def _load_h4_model(loader, vllm_config, model_config, prefix: str, h4_dir: Path)
     def get_t(key: str) -> torch.Tensor:
         return files[kmap[key]].get_tensor(key)
 
+    h4_meta_path = h4_dir / "warpbit_h4_meta.json"
+    use_f2_chirp = False
+    if h4_meta_path.exists():
+        use_f2_chirp = json.loads(h4_meta_path.read_text(encoding="utf-8")).get("rotation") == "f2_chirp"
+
     def attach_linear(mod, key_prefix: str):
         qt = get_t(f"{key_prefix}.h4_qt").to(device=target_device, non_blocking=True)
         s = get_t(f"{key_prefix}.h4_s").to(device=target_device, non_blocking=True)
@@ -417,7 +536,7 @@ def _load_h4_model(loader, vllm_config, model_config, prefix: str, h4_dir: Path)
             del mod._parameters["weight"]
         mod.register_buffer("h4_qt", qt, persistent=False)
         mod.register_buffer("h4_s", s, persistent=False)
-        mod.quant_method = WarpBitH4LinearMethod(rows, groups * 128)
+        mod.quant_method = WarpBitH4LinearMethod(rows, groups * 128, use_f2_chirp=use_f2_chirp)
 
     qr = get_t("embed_tokens.h4_qr").to(device=target_device, non_blocking=True)
     es = get_t("embed_tokens.h4_s").to(device=target_device, non_blocking=True)
@@ -692,6 +811,126 @@ def _load_t25_1024s_model(loader, vllm_config, model_config, prefix: str, tdir: 
     return model.eval()
 
 
+def _load_v6_f2_model(loader, vllm_config, model_config, prefix: str, v6dir: Path):
+    """Load a 100% Native WarpBit v0.6 F2-Chirp + 384B Vault F2-FastReg-v3 + Optional KL Tangent model in vLLM."""
+    from warpbit.v6 import VaultKey
+    from warpbit.v6._ext import get_f2v3_ext
+
+    t0 = time.perf_counter()
+    target_device = torch.device(vllm_config.device_config.device)
+    lz = get_zc_lib()
+    ext = get_f2v3_ext()
+
+    vk_raw = json.loads((v6dir / "vault_key_384b.json").read_text(encoding="utf-8"))
+    vault = VaultKey(
+        name=vk_raw["name"],
+        p_ord=torch.tensor(vk_raw["p_ord"], dtype=torch.uint8),
+        p_pos=torch.tensor(vk_raw["p_pos"], dtype=torch.uint8),
+        c_phi=torch.tensor(vk_raw["c_phi"], dtype=torch.int64),
+        digest=torch.tensor(vk_raw["digest"], dtype=torch.uint8),
+    )
+    vault.upload_to_gpu(target_device)
+    edge_caches = {b: ext.build_f2_edge_cache(b).to(target_device) for b in (2, 3, 4)}
+    meta = json.loads((v6dir / "warpbit_v6_meta.json").read_text(encoding="utf-8"))
+    lm_head_chirp = meta.get("lm_head_rotation", "f2_chirp") == "f2_chirp"
+
+    with _default_dtype(model_config.dtype):
+        with torch.device("meta"):
+            model = loader.create_model(vllm_config=vllm_config, model_config=model_config, prefix=prefix)
+
+    lm = model.language_model if hasattr(model, "language_model") else model
+    core = lm.model
+
+    # 1. Zero-Copy Mapped Pinned Host Memory 4.125-bit embed_tokens (0.00 GiB GPU VRAM!)
+    with safe_open(v6dir / "embed_tokens_q4.safetensors", framework="pt", device="cpu") as f:
+        qr_cpu = f.get_tensor("embed_tokens.h4_qr").contiguous()
+        es_cpu = f.get_tensor("embed_tokens.h4_s").contiguous()
+    qr_dev = lz.zc_alloc_and_copy_mapped(qr_cpu.data_ptr(), qr_cpu.numel())
+    es_dev = lz.zc_alloc_and_copy_mapped(es_cpu.data_ptr(), es_cpu.numel() * 2)
+    vocab_sz, hid_sz = int(qr_cpu.size(0)), int(qr_cpu.size(1) * 2)
+    del qr_cpu, es_cpu
+    embed = core.embed_tokens
+    if hasattr(embed, "weight"):
+        del embed._parameters["weight"]
+    embed.quant_method = WarpBitZeroCopyEmbedMethod(qr_dev, es_dev, vocab_sz, hid_sz)
+
+    # 2. 4.125-bit H4-Chirp lm_head + final norm
+    small_weights = []
+    with safe_open(v6dir / "lm_head_h4.safetensors", framework="pt", device="cpu") as f:
+        qt = f.get_tensor("lm_head.h4_qt").to(target_device, non_blocking=True)
+        sf = f.get_tensor("lm_head.h4_s").to(target_device, non_blocking=True)
+        if hasattr(lm.lm_head, "weight"):
+            del lm.lm_head._parameters["weight"]
+        lm.lm_head.register_buffer("h4_qt", qt, persistent=False)
+        lm.lm_head.register_buffer("h4_s", sf, persistent=False)
+        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(int(sf.size(0)), int(sf.size(1)) * 128, use_f2_chirp=lm_head_chirp)
+        for k in f.keys():
+            if k.startswith("raw::"):
+                small_weights.append((k[len("raw::"):], f.get_tensor(k).to(model_config.dtype)))
+
+    # 3. Decoder layers in F2-FastReg-v3 (1.00 / 1.50 / 2.00b) + optional KL tangent (A, B)
+    def attach_v6(mod, f_obj, keys_set: set[str], key_prefix: str):
+        pk_T = f_obj.get_tensor(f"{key_prefix}.f2_packed_T").to(target_device, non_blocking=True)
+        s0_T = f_obj.get_tensor(f"{key_prefix}.f2_s0_T").to(target_device, non_blocking=True)
+        sc_T = f_obj.get_tensor(f"{key_prefix}.f2_sc_T").to(target_device, non_blocking=True)
+        n_groups, wpg, rows = int(pk_T.size(0)), int(pk_T.size(1)), int(pk_T.size(2))
+        bits = wpg // 2
+        if hasattr(mod, "weight"):
+            del mod._parameters["weight"]
+        mod.register_buffer("f2_packed_T", pk_T, persistent=False)
+        mod.register_buffer("f2_s0_T", s0_T, persistent=False)
+        mod.register_buffer("f2_sc_T", sc_T, persistent=False)
+        if f"{key_prefix}.tangent_A" in keys_set:
+            mod.register_buffer("tangent_A", f_obj.get_tensor(f"{key_prefix}.tangent_A").to(device=target_device, dtype=model_config.dtype, non_blocking=True), persistent=False)
+            mod.register_buffer("tangent_B", f_obj.get_tensor(f"{key_prefix}.tangent_B").to(device=target_device, dtype=model_config.dtype, non_blocking=True), persistent=False)
+        mod.quant_method = WarpBitV6F2LinearMethod(rows, n_groups * 128, bits=bits, edge_u32=edge_caches[bits])
+
+    for i, layer in enumerate(core.layers):
+        with safe_open(v6dir / "layers" / f"layer_{i:02d}.safetensors", framework="pt", device="cpu") as f:
+            keys = set(f.keys())
+            lp = f"model.language_model.layers.{i}"
+            if f"{lp}.mlp.gate_up_proj.f2_packed_T" not in keys:
+                lp = f"model.layers.{i}"
+            attach_v6(layer.mlp.gate_up_proj, f, keys, f"{lp}.mlp.gate_up_proj")
+            attach_v6(layer.mlp.down_proj, f, keys, f"{lp}.mlp.down_proj")
+            if hasattr(layer, "linear_attn") and layer.linear_attn is not None:
+                attach_v6(layer.linear_attn.in_proj_qkvz, f, keys, f"{lp}.linear_attn.in_proj_qkvz")
+                if f"{lp}.linear_attn.in_proj_ba.f2_packed_T" in keys:
+                    attach_v6(layer.linear_attn.in_proj_ba, f, keys, f"{lp}.linear_attn.in_proj_ba")
+                elif f"raw::{lp}.linear_attn.in_proj_b.weight" in keys and f"raw::{lp}.linear_attn.in_proj_a.weight" in keys:
+                    wb = f.get_tensor(f"raw::{lp}.linear_attn.in_proj_b.weight").to(device=target_device, dtype=model_config.dtype)
+                    wa = f.get_tensor(f"raw::{lp}.linear_attn.in_proj_a.weight").to(device=target_device, dtype=model_config.dtype)
+                    layer.linear_attn.in_proj_ba._parameters["weight"] = torch.nn.Parameter(
+                        torch.cat([wb, wa], dim=0).contiguous(), requires_grad=False
+                    )
+                attach_v6(layer.linear_attn.out_proj, f, keys, f"{lp}.linear_attn.out_proj")
+            if hasattr(layer, "self_attn") and layer.self_attn is not None:
+                attach_v6(layer.self_attn.qkv_proj, f, keys, f"{lp}.self_attn.qkv_proj")
+                attach_v6(layer.self_attn.o_proj, f, keys, f"{lp}.self_attn.o_proj")
+            for k in keys:
+                if k.startswith("raw::"):
+                    if k.endswith(".linear_attn.in_proj_b.weight") or k.endswith(".linear_attn.in_proj_a.weight"):
+                        continue
+                    t = f.get_tensor(k)
+                    if t.dtype != torch.float32:
+                        t = t.to(model_config.dtype)
+                    small_weights.append((k[len("raw::"):], t))
+
+    _materialize_meta_tensors(model, target_device)
+    model.load_weights(small_weights)
+    del small_weights
+    gc.collect()
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    alloc_gb = torch.cuda.memory_allocated(target_device) / (1024 ** 3)
+    print(
+        f"[WarpBit v0.6 Native F2-FastReg] Loaded 384B-Vault model from {v6dir.name} "
+        f"in {time.perf_counter() - t0:.2f}s | GPU weights={alloc_gb:.2f} GiB (embed=0.00 GiB Zero-Copy!)",
+        flush=True,
+    )
+    return model.eval()
+
+
 def install_vllm_patch() -> bool:
     """Install the unified WarpBit auto-detecting loader hook into vLLM BaseModelLoader."""
     global _PATCHED
@@ -720,6 +959,8 @@ def install_vllm_patch() -> bool:
                     return _load_t25_model(self, vllm_config, model_config, prefix, Path(val))
                 if fmt == "t25_1024s":
                     return _load_t25_1024s_model(self, vllm_config, model_config, prefix, Path(val))
+                if fmt == "v6_f2":
+                    return _load_v6_f2_model(self, vllm_config, model_config, prefix, Path(val))
 
         # Priority 2: self-contained model directory passed directly to `vllm serve` / `LLM(model=...)`
         model_path = getattr(model_config, "model", "")
@@ -731,6 +972,8 @@ def install_vllm_patch() -> bool:
                 return _load_t25_model(self, vllm_config, model_config, prefix, Path(model_path))
             if fmt == "t25_1024s":
                 return _load_t25_1024s_model(self, vllm_config, model_config, prefix, Path(model_path))
+            if fmt == "v6_f2":
+                return _load_v6_f2_model(self, vllm_config, model_config, prefix, Path(model_path))
 
         # Priority 3: standard vLLM model (AWQ, GPTQ, BF16, FP8, etc.)
         return orig_load_model(self, vllm_config, model_config, prefix=prefix)

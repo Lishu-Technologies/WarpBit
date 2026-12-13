@@ -9,3 +9,8 @@ csrc/*.so
 *.bin
 *.pt
 .DS_Store
+output/
+scripts/
+quant/quantize_v6_native.py
+quant/cloud_v6_*.py
+*.log

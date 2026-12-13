@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpbit"
-version = "0.2.0"
-description = "WarpBit: Ultra-low-bit (2.5-bit Trellis & 4.125-bit Hadamard INT4) zero-LUT register-level CUDA inference kernels for LLMs (vLLM) and Video DiTs (Wan2.2/Diffusers/ComfyUI)."
+version = "0.6.0"
+description = "WarpBit v0.6: Ultra-low-bit CUDA kernels (H4, T2.5, F2-FastReg-v3), Polyglot single-bitstream dual-brain superposition, anti-collusion watermarking, living CA3+CA1/FirstPersonMind sidecar, and O(L) Symplectic-Wave-Delta Triton backbone."
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"

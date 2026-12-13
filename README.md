@@ -1,17 +1,19 @@
 <div align="center">
 
-# ⚡ WarpBit
+# ⚡ WarpBit v0.6
 
-**Ultra-Low-Bit Register-Level CUDA Kernels for LLMs (vLLM), Video DiTs, & Flagship Image MMDiTs (Diffusers / ComfyUI)**
+**100% Native Zero-Distillation Register-Level CUDA & Triton Kernels for LLMs (vLLM), 1-Bit MoE + MTP, & Flagship Image/Video DiTs (Diffusers / ComfyUI)**
 
-*Run **Qwen-Image-2512 (20B)** in **`7.30 GiB` (8 GB GPU zero-offload!)** and **`9.95 GiB` H4**, **Wan2.2-T2V-A14B (27B MoE)**, **Lightricks LTX-2 19B (Native Audio+Video)**, and **Tencent HunyuanVideo-13B** with **WarpBit v0.2 `T2.5-1024S-X10`** (98.34% of the 2.5-bit Shannon bound), **Qwen3.5-27B at `24.5 tok/s`** inside a single **12 GB RTX 3060**, and **4.125-bit Qwen3.5-9B 55.5% faster than vLLM AWQ-Marlin**.*
+*Zero GPTQ · Zero Cholesky LDLQ · Zero Calibration Data · Zero Post-Hoc KL Distillation · 384-Byte Cryptographic Key Vault*
+
+*Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit)** at **`40.0 tok/s` B=1 & `58.87 tok/s` Lossless Native MTP** in **`6.92 GiB`**, **Qwen3.5-9B-H4** up to **`415.67 tok/s`** (`B=16`) with **`79,133` 4K KV tokens**, **HunyuanVideo-13B** at **`15.31 s/step`** (`7.11 GiB` peak), **LTX-2 19B Audio+Video** at **`4.30 s/pass`** (`6.86 GiB` peak), and **Qwen-Image-2512 (20B)** at **`4.45 s/pass`** (`7.00 GiB` peak — 8 GB GPU zero-offload!) — all on a **single 12 GB RTX 3060**.*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
 [![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
+[![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
-[![ComfyUI](https://img.shields.io/badge/ComfyUI-DiT_Node-purple.svg)](#warpbit-dit-video--image-generation)
 
-[**Video DiT (Wan2.2 27B MoE)**](#warpbit-dit-video--image-generation) | [**H4 Architecture**](docs/ARCHITECTURE_H4.md) | [**T2.5 Architecture**](docs/ARCHITECTURE_T25.md) | [**Pre-Quantized Models (HF)**](#pre-quantized-checkpoints) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**12 Pre-Quantized Models (HF & ModelScope)**](#pre-quantized-v06-checkpoints-12-models) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -21,205 +23,150 @@
 
 ---
 
-## Why WarpBit?
+## Why WarpBit v0.6?
 
-Standard 4-bit inference stacks (AWQ, GPTQ, BitsAndBytes) leave `embed_tokens`, `lm_head`, and hybrid linear-attention projections in FP16/BF16 — wasting **3+ GiB of VRAM** on 9B–27B models, starving KV Cache concurrency, and hitting Shared Memory bank-conflict walls on consumer and edge GPUs.
+Standard quantization stacks (AWQ, GPTQ, GGUF, BitsAndBytes) leave embeddings/heads uncompressed, depend on calibration sets or post-hoc teacher-student KL distillation, and lose half of GeForce consumer Tensor Core throughput to FP32-accumulated BF16 GEMMs and unfused 3D attention.
 
-**WarpBit** eliminates both bottlenecks at the hardware register level:
+**WarpBit v0.6** replaces the entire stack with **100% Data-Free, Zero-Distillation, Hardware-Matched Native Kernels** across **Three Strategic Aces**:
 
-1. **WarpBit-H4 (`4.125 bits/weight`) — High-Throughput All-Layer Compression**
-   - Compresses **100% of linear projections + `embed_tokens` + `lm_head`** into `4.125 bits/weight`.
-   - **Zero-Shared-Memory Warp-Shuffle FWHT-128** (`3.40 µs` at `B=8, K=4096`) disperses weight outliers online.
-   - **Zero-LUT Register `lop3.b32` + `add.rn.f16x2` + Tensor Core `mma.f16`** achieves **`314.3 GB/s`** (`87.3%` of RTX 3060's `360 GB/s` spec bandwidth).
-   - Hadamard-domain Hessian GPTQ cuts NLL degradation by **83%–88%** over naive 4-bit with zero runtime overhead.
+1. **Ace 1 — `WarpBit-H4` (`4.125 b/w`, `F2-Chirp` + Zero-LUT `lop3.b32` Tensor Core, `csrc/h4_kernels.cu`)**
+   - Compresses **100% of linear projections + `embed_tokens` + `lm_head`** with zero calibration data.
+   - Zero-SMEM Register-Only `F2-Chirp` (`H_128 D_F2 H_128`) disperses activation/weight outliers in `~3.5 µs`.
+   - Serves **`Qwen3.5-9B-WarpBit-H4`** in **`4.30 GiB`** up to **`415.67 tok/s`** (`1K B=16`), **`383.66 tok/s`** (`1K B=8`, beating official vLLM AWQ-Marlin `342.34`), and **`79,133` 4K KV tokens (`18.45×` concurrency)** on a single RTX 3060 12 GB.
 
-2. **WarpBit-T2.5 (`2.5-bit` Dual-Architecture Trellis) — Hardware-Matched for Both LLMs & Video DiTs**
-   - **LLM Fast-Decode Track (`256-State` De Bruijn Dual-Pipeline, `csrc/t25_trellis_kernels.cu`)**: Compresses **Qwen3.5-27B** into **`8.28 GiB` VRAM** (`+2.48 GiB` free KV cache, `0.00 GiB` Zero-Copy Pinned-RAM `embed_tokens`). Its `8,192`-edge (`32 KB`) codebook fits 100% inside Shared Memory on every NVIDIA GPU (`3060/4090/5090/A100/H100`) with a 1-cycle shift transition and 4-thread-per-group parallelism, saturating **SMEM LSU (62.5%) || INT32 ALU (37.5%)** simultaneously to hit **`243–258 GB/s`** (**`24.51 tok/s`** live on RTX 3060 12 GB!).
-   - **Video DiT Ultra-Fidelity Track (`v0.2 1024-State 0-LUT NLFSR-Trellis + DiT_X10`, `csrc/t25_1024s_kernels.cu`)**: Strictly `2.500 b/w` payload with **zero disk LUTs**, reaching **`14.80 dB` weight-domain SQNR (`98.34%` of the `15.05 dB` Shannon bound)**. Because Video DiTs operate on huge spatiotemporal batches (`M = 8K–32K`, cuBLAS Tensor Core bound), decompression is `< 5%` of step time — delivering **`+4.74 dB` Video PSNR** on `LTX-2 19B` (`2.4×` faster than H4!), and slashing weighted RMSE on `HunyuanVideo-13B` (`20.83% -> 15.70%`) and `Wan2.2 27B MoE` (`20.13% -> 17.27%`) with virtually zero speed penalty!
+2. **Ace 2 — `WarpBit-256S-Native` (`2.00 / 2.50 b/w`, 384B-Keyed 256-State Dual-Pipeline, `csrc/f2_256s_dualpipe.cu`)**
+   - 100% native replacement of legacy `T2.5`: **Zero Murmur3, Zero Plain Hadamard, Zero GPTQ/Distillation**, locked by the **384-Byte Native64 Gauge Key Vault** (`wrong_key_cos = +0.013`).
+   - 4-thread-per-group parallelism (`__shfl_up_sync`, 16 steps instead of 64) saturates **SMEM LSU (62.5%) || INT32 ALU (37.5%)** simultaneously:
+     - **`2.00-bit` (`16 KB SMEM`, aligned 4-bit nibbles)**: `11.05 dB` SQNR, **`32.52 ms`** (`187.7 GB/s`) across 64L 27B.
+     - **`2.50-bit` (`32 KB SMEM`, 5-bit symbols)**: **`13.96 dB`** SQNR (`92.8%` Shannon bound), **`33.40 ms`** (**`225.8 GB/s`**, `mlp.down` **`234.2 GB/s`**) — matching/beating unkeyed legacy `v0.2 T2.5` (`~24.5 tok/s`) with full cryptographic weight protection!
+
+3. **Ace 3 — `WarpBit-1024S` (`1.00–2.00 b/w`, `csrc/f2_fastreg_v3.cu`) + 1-Bit 256E MoE + Native MTP Speculative Decoding**
+   - **`64 KB SMEM` `v5` GEMV**, **`5.17×` faster SMEM DiT Unpack**, and **100%-Active-Warp 1-Launch 3D MoE `v5`** (40 layers of 256E MoE MLP in just **`6.60 ms/tok`**!).
+   - Pairs with our **Triton Register-Resident Fused GDN Kernel** (`tests/triton_fused_gdn.py`), **`QD=16 POSIX_FADV_RANDOM` Zero-VRAM 4-bit CPU PLE**, and **Zero-Recompute `CUDA Graph` Native Qwen4 MTP** to drive **`Qwen4-35B-A3B-WarpBit-1Bit` (56.8B total)** in **`6.92 GiB` VRAM** at **`40.0 tok/s` (`B=1`)** and **`58.87 tok/s` (100% bit-exact lossless `MTP K=3`)** on RTX 3060 12 GB!
+
+4. **★ Additional v0.6 Paradigm-Breaking Extensions (`warpbit.v6`)** ([Full Architecture](docs/ARCHITECTURE_V6.md))
+   - **`Polyglot` Single-Bitstream Dual-Brain (`csrc/polyglot_f2_kernels.cu`)**: Two independent or contradictory brains in ONE `2.00 b/w` file (`~34 µs` key swap, `-2.79` to `-3.06` PPL better than separate `2×1.00b`).
+   - **Zero-Requantization Anti-Collusion Watermark (`warpbit.v6.watermark`)**: `4.65 ms/client`, `ΔPPL = +0.0006`, survives 2/3-client collusion + INT8/4-bit wash attacks with `0` false positives.
+   - **Living Brain Sidecar (`warpbit.v6.living_sidecar`)**: `128 B/fact` 1-bit `CA3+CA1` episodic memory + `FirstPersonMind` anti-hallucination gate (`85.0% → 0.0%` unwitnessed hallucination).
+   - **Next-Gen `O(L)` Symplectic-Wave-Delta SSM (`warpbit.v6.symplectic_ssm`)**: Overflow-free Triton kernel beating `FlashAttention-2` **`1.13×`** at `64K` on Blackwell 96 GB.
 
 ---
 
-## Verified Benchmarks (Single RTX 3060 12 GB, vLLM 0.34.0)
+## The Three Aces — Verified RTX 3060 12 GB Scoreboard
 
-*All vLLM runs measured on identical hardware (NVIDIA RTX 3060 12 GB, `sm_86`, WSL2 Ubuntu-24.04), identical engine (`vLLM 0.34.0 + PyTorch 2.14.0+cu130 + FULL CUDA Graph`), and zero prefix caching.*
+*All measurements taken on a single consumer **NVIDIA RTX 3060 12 GB (`sm_86`)**, WSL2 Ubuntu-24.04, CUDA 13.0, PyTorch 2.14.0+cu130, vLLM 0.34.0. **Zero calibration data & zero post-hoc KL distillation** across all v0.6 models.*
 
-### 1. WarpBit-H4 vs. Official vLLM AWQ-Marlin (`Qwen3.5-9B`)
+### 1. Ace 1 — `WarpBit-H4` High-Concurrency Throughput & Official Accuracy (`Qwen3.5-9B-WarpBit-H4`, `4.30 GiB`)
 
-| Metric / Workload | **WarpBit-H4 (4.125-bit)** | **vLLM AWQ-Marlin (Official)** | **GGUF Q4_K_M** | **WarpBit Advantage** |
-| :--- | :---: | :---: | :---: | :---: |
-| **GPU Weight Footprint** | **`4.59 GiB`** *(4.62 GB disk)* | `7.53 GiB` | `5.78 GB` | **-2.94 GiB (-39.0%)** |
-| **4K Context KV Capacity** | **`75,589 tok` (`18.45×`)** | `18,711 tok` (`4.36×`) | — | **4.2× concurrency** |
-| **16K Context KV Capacity** | **`91,168 tok` (`5.50×`)** | **OOM** *(max 11,520)* | — | **OOM → 5.50× stable** |
-| **1K / B=1 Throughput** | **`71.19 tok/s`** *(14.4 ms)* | `45.78 tok/s` *(22.1 ms)* | — | **+55.5% faster** |
-| **1K / B=2 Throughput** | **`120.91 tok/s`** *(15.9 ms)* | `83.56 tok/s` *(23.2 ms)* | — | **+44.7% faster** |
-| **1K / B=4 Throughput** | **`241.30 tok/s`** *(17.5 ms)* | `168.62 tok/s` *(23.8 ms)* | — | **+43.1% faster** |
-| **1K / B=8 Throughput** | **`416.88 tok/s`** *(peak 461.3)* | `342.34 tok/s` *(27.0 ms)* | — | **+21.8% faster** |
-| **Fiction Top-1 Accuracy** | **`44.43%`** | — | `44.12%` | **Higher quality, 1.16 GB smaller** |
+| Context | `B=1` | `B=2` | `B=4` | `B=8` | `B=16` | KV Concurrency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`ctx = 1024`** | **`67.77 tok/s`** (`14.8 ms`) | **`128.39 tok/s`** | **`226.00 tok/s`** | **`383.66 tok/s`** *(vs AWQ-Marlin `342.3`)* | **`415.67 tok/s`** *(`26.0/req`)* | **`33.5×`** |
+| **`ctx = 4096`** | **`66.18 tok/s`** (`15.1 ms`) | **`117.29 tok/s`** | **`207.37 tok/s`** | **`269.77 tok/s`** *(`33.7/req`)* | — | **`79,133` KV tok (`18.45×`)** |
 
-### 2. WarpBit-T2.5: Running `Qwen3.5-27B` on a Single 12 GB GPU at `24.5 tok/s`
+| Official Benchmark (Zero-Calibration, Zero-KL) | `Qwen3.5-9B-WarpBit-H4` (`4.30 GiB`) | `Qwen3.8-27B-WarpBit-v6` (`7.45 GiB`, 2.00b F2+SVD16) |
+| :--- | :---: | :---: |
+| **WikiText-2 PPL** *(16,352 tokens)* | **`9.6035`** | **`9.8460`** |
+| **ARC-Challenge** *(n=50)* | **`96.0%`** (48/50) | **`94.0%`** (47/50) |
+| **ARC-Easy** *(n=50)* | **`98.0%`** (49/50) | **`100.0%`** (50/50) |
+| **BoolQ** *(n=50)* | **`92.0%`** (46/50) | **`88.0%`** (44/50) |
+| **GSM8K** *(n=25)* | **`92.0%`** (23/25) | **`84.0%`** (21/25) |
+| **Python Exec `pass@1`** *(10 tasks)* | **`90.0%`** (9/10) | **`90.0%`** (9/10) |
+| **Live vLLM `B=1` Speed** | **`67.77 tok/s`** | **`16.13 – 17.60 tok/s`** *(v5 64KB SMEM, `2.37×` faster)* |
 
-Evaluated on a frozen 8,192-token mixed technical & fiction benchmark panel (`panel.json`) and live `vLLM 0.34.0`:
+### 2. Ace 2 — `WarpBit-256S-Native` 384B-Keyed Dual-Pipeline (`csrc/f2_256s_dualpipe.cu`)
 
-| Model & Format | GPU Weights | Fits Single 12 GB GPU? | Decode Speed (`B=1`, 1K / 4K) | Tech NLL (↓) | Tech Top-1 (↑) |
+| Track (100% Native + 384B Key Vault) | SMEM Footprint | Zero-Distill SQNR | 64L 27B Total GEMV | Effective Bandwidth | Wrong-Key Cosine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `Qwen3.5-27B` Unquantized BF16 | `50.10 GiB` | No *(needs 80 GB)* | — | `1.3775` | `67.48%` |
-| **`Qwen3.5-27B` WarpBit-T2.5 (`256-state` Dual-Pipe)** | **`8.28 GiB`** | **Yes (+2.48 GiB free KV!)** | **`24.51 / 23.81 tok/s`** | **`1.4987`** | **`65.11%`** |
-| `Qwen3.5-9B` Unquantized BF16 | `19.31 GiB` | No | — | `1.5563` | `64.58%` |
-| `Qwen3.5-9B` GGUF Q4_K_M | `5.78 GB` | Yes | — | `1.5740` | `64.36%` |
+| **`2.00-bit` (12-bit De Bruijn)** | **`16 KB`** *(aligned 4-bit)* | **`11.05 dB`** | **`32.52 ms`** | **`187.7 GB/s`** | `+0.0134` (Locked) |
+| **`2.50-bit` (13-bit De Bruijn)** | **`32 KB`** *(5-bit symbol)* | **`13.96 dB`** *(92.8% Shannon)* | **`33.40 ms`** | **`225.8 GB/s`** *(`mlp.down` `234.2`)* | `+0.0134` (Locked) |
 
-> **Key Takeaway:** A **27B model compressed with WarpBit-T2.5 (256-state Dual-Pipeline)** fits comfortably inside a single 12 GB RTX 3060 at **`24.5 tok/s`** and **outperforms an unquantized 19.3 GB BF16 9B model** on both perplexity and Top-1 accuracy. *(Why 256-state for `B=1` LLMs vs 1024-state for Video DiTs? See [`docs/ARCHITECTURE_T25.md`](docs/ARCHITECTURE_T25.md#5-warpbit-v02-1024-state-0-lut-nlfsr-trellis-t25-1024s--dit_x10-for-video-dits) for the hardware SMEM/register analysis.)*
+### 3. Ace 3 — `Qwen4-35B-A3B-WarpBit-1Bit` (56.8B Total / 256E 1-Bit) + Native MTP Speculative Decoding
+
+*Resident GPU VRAM: **`6.92 GiB`** · Peak VRAM: **`7.39 GiB`** · Zero-VRAM 4-bit CPU PLE (`QD=16 POSIX_FADV_RANDOM`) · 40L 256E MoE MLP = **`6.60 ms/tok`** · Triton Fused GDN + Full CUDA Graph.*
+
+| Task Prompt | Eager `B=1` | CUDA-Graph `B=1` | Native MTP Peak | Accept Rate / `tau` | Exact Parity vs `B=1` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Chinese Physics** *(Newton's Laws)* | `8.39 tok/s` | **`39.97 tok/s`** (`4.76×`) | **`44.51 tok/s`** (`K=1`) | `74.5%` / `1.75 tok/step` | **`lossless = True`** |
+| **English Tech** *(GPU Bank Conflicts)* | `~8.4 tok/s` | **`40.00 tok/s`** (`4.76×`) | **`43.39 tok/s`** (`K=2`) | `57.8%` / `2.16 tok/step` | *(1-ULP tie)* |
+| **Python Code** *(QuickSort)* | `6.70 tok/s` | **`39.44 tok/s`** (`5.89×`) | **`58.87 tok/s`** (`K=3`) | **`81.0%`** / **`3.43 tok/step`** | **`lossless = True`** *(`K=2/3/4` all exact!)* |
 
 ---
 
-## 🎬 WarpBit-DiT: Video & Flagship Image Generation (Qwen-Image-2512 20B / Wan2.2 27B / LTX-2 19B / HunyuanVideo-13B on 8–12 GB GPUs)
+## 🎬 WarpBit-DiT Full-Turbo: Video & Flagship Image Generation (8–12 GB GPUs)
 
-<img src="docs/assets/warpbit_qwen_image_2512_dorm_proof.png" alt="Qwen-Image-2512 20B Live RTX 3060 12GB Output (WarpBit-H4 9.95 GiB vs WarpBit v0.2 T2.5-X10 7.30 GiB)" width="100%" />
+WarpBit v0.6 introduces **WarpBit-DiT Full-Turbo** (`warpbit/dit/linear.py` + zero-dependency pure-Triton `warpbit/dit/sage_attn.py`):
+- **GeForce Full-Rate `FP16-acc` Safe-Guard (`set_dit_fast_fp16_acc(True)`)**: Unlocks full-rate `40.6 TFLOPS` FP16-accumulate Tensor Cores on consumer GeForce RTX 30/40/50 (vs `25.5 TFLOPS` BF16 cap) with automatic `max(|x|) ≤ 8.0` dynamic-range rescaling so deep MMDiT spikes never overflow `NaN`.
+- **Zero-Dependency Pure-Triton `WarpBit-SageAttention` (`warpbit_sage_sdpa_context`)**: INT8-QK + FP16-acc-PV 3D Attention with key-smoothing & 1D key-padding mask support — **`1.57×–1.74×` faster** than PyTorch SDPA with **`0.99991` cosine similarity** and zero external C++ installs.
+- **Input-Aware `F2-Chirp` Q/K/V Rotation Cache + cuBLASLt Fused Bias Epilogue + `5.17×` Faster SMEM Unpack**.
 
-<br>
+### Verified Single RTX 3060 12 GB DiT Full-Turbo Matrix (`v0.6 F2-X10`, Zero CPU Offload!)
 
-<img src="docs/assets/warpbit_qwen_image_2512_grid_surgery.png" alt="Qwen-Image-2512 Block 0 img_mod.1 +78 MiB Surgical Fix Eliminating 16px Skin Grids" width="100%" />
+| Model & Resolution | Original BF16 | GPU Weights (`F2-X10`) | Peak VRAM | Full-Turbo Latency | Speedup vs Legacy | Cosine vs BF16 (0 NaN) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`Qwen-Image-2512`** *(20B, `1024×1024`)* | `38.06 GiB` | **`6.40 GiB`** | **`7.00 GiB`** *(8G Ready!)* | **`4.45 s/pass`** *(CFG **`~8.90 s/step`**)* | **`1.35×`** vs v0.2 (`12.05s`) | **`0.999961`** *(PSNR `+2.31 dB` vs v0.2)* |
+| **`HunyuanVideo-13B`** *(13B, `768×448×33f`)* | `25.64 GiB` | **`4.94 GiB`** | **`7.11 GiB`** *(8G Ready!)* | **`15.31 s/step`** | **`3.26×`** vs v0.2 (`49.94s`) | **`0.999913`** *(vs H4 `0.9944`)* |
+| **`Wan2.2-T2V-A14B`** *(27B MoE, `832×480×33f`)* | `53.20 GiB` | **`4.57 GiB/exp`** | **`8.11 GiB`** | **`26.87 s/pass`** | **`2.56×`** vs H4 (`68.69s`) | **`0.999851`** *(vs H4 `0.9840`)* |
+| **`LTX-2-19B`** *(19B Audio+Video, `768×512×49f`)* | `37.76 GiB` | **`6.22 GiB`** | **`6.86 GiB`** *(8G Ready!)* | **`4.30 s/pass`** | **`3.37×`** vs v0.2 (`~14.5s`) | Vid **`0.999858`** / Aud **`0.999937`** |
 
-<br>
+```python
+from warpbit.dit import load_warpbit_dit_into_module, set_dit_fast_fp16_acc, warpbit_sage_sdpa_context
 
-<img src="docs/assets/warpbit_wan22_dit_proof_en.png" alt="Wan2.2-T2V-A14B 27B MoE Live RTX 3060 12GB Output (WarpBit-H4 vs WarpBit-T2.5)" width="100%" />
-
-<br>
-
-<img src="docs/assets/warpbit_wave2_ltx2_hunyuan_proof_en.png" alt="LTX-2 19B Native Audio+Video and HunyuanVideo-13B Live RTX 3060 12GB Proof" width="100%" />
-
-WarpBit's zero-LUT register-level kernels extend natively to large spatiotemporal **Diffusion Transformers** (**Qwen-Image-2512 20B**, **Wan2.2-A14B MoE**, **Lightricks LTX-2 19B Audio+Video**, **Tencent HunyuanVideo-13B**, **Wan2.1-14B**, **FLUX**, **CogVideoX**):
-
-- **Denoising-Trajectory Protection + Native BF16 FWHT/GEMM + `+78 MiB` Block-0 Outlier Gate Surgery**: Automatically preserves trajectory-sensitive `AdaLN / time_embedder / scale_shift_table / patch_embedding / proj_out` layers (`< 2.9%` of weights), executes native BF16 FWHT + BF16 GEMM (`+21%` faster on `Qwen-Image-2512`, zero FP16 underflow!), and protects `Qwen-Image`'s `transformer_blocks.0.img_mod.1` (`+78 MiB = 0.28%`) where 400× `silu(temb)` spikes otherwise cause `620%` error and 16×16 skin grids — jumping `t=0.05` cosine similarity from **`0.501 → 0.9969`** (`H4`) / **`0.462 → 0.9960`** (`T2.5-X10`) and dropping 16px FFT grid spikes from **`12.70× → 0.83×`**!
-- **Single Shared Scratch Buffer (`~141 MB`)**: Zero per-layer FP16 dequant spikes and only **+3.9% to +5.1% compute overhead** over ideal FP16 cuBLAS Tensor Core GEMM on Wan 14B large-M shapes (`M=8192..16384`).
-- **One Repo = Diffusers + Zero-Compile Windows ComfyUI**: Clone `Lishu-Technologies/WarpBit` straight into `ComfyUI/custom_nodes/WarpBit` (includes bit-exact Pure-PyTorch GPU fallback for Windows users with zero `nvcc`/Visual Studio required!) to unlock **`WarpBit DiT Loader`** for **Qwen-Image-2512**, **Wan2.2**, **LTX-2 19B**, and **HunyuanVideo-13B**.
-
-### Verified Single RTX 3060 12 GB Image & Video DiT Matrix (Zero Per-Block CPU Offload!)
-
-| Model & Architecture | Original BF16 | WarpBit Variant | GPU Weights | Peak Denoise VRAM | Verified Quality / Target Hardware |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **`Qwen-Image-2512`** *(20B Flagship Image MMDiT)* | `38.06 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`9.95 GiB`** | **`10.70 GiB`** | **Single 12 GB GPU** *(`t=0.05` cos `0.9969`, 16px grid `1.02×`, `-21%` latency!)* |
-| **`Qwen-Image-2512`** *(20B Flagship Image MMDiT)* | `38.06 GiB` | **`v0.2 T2.5-1024S-X10`** | **`7.30 GiB`** | **`8.06 GiB`** | **Single 8 GB+ GPU** *(`t=0.05` cos `0.9960`, 16px grid `0.83×`, `-80.8%` VRAM!)* |
-| **`Wan2.2-T2V-A14B`** *(27B MoE Dual-14B)* | `53.2 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`7.26 GiB/expert`** | **`9.55 GiB`** | **Single 12 GB GPU** (Flagship reference) |
-| **`Wan2.2-T2V-A14B`** *(27B MoE Dual-14B)* | `53.2 GiB` | **`v0.2 T2.5-1024S-X10`** | **`5.20 GiB/expert`** | **`~7.6 GiB`** | **Single 8 GB+ GPU** *(RMSE `20.13% -> 17.27%`!)* |
-| **`Lightricks LTX-2 19B`** *(Native Audio+Video)* | `37.76 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`9.50 GiB`** | **`10.80 GiB`** | **Single 12 GB GPU** *(+ 24kHz Stereo Audio!)* |
-| **`Lightricks LTX-2 19B`** *(Native Audio+Video)* | `37.76 GiB` | **`v0.2 T2.5-1024S-X10`** | **`7.09 GiB`** | **`~8.4 GiB`** | **Single 10–12 GB GPU** *(Video PSNR `+4.74 dB` -> `24.03 dB`, 2.4× faster than H4!)* |
-| **`Tencent HunyuanVideo-13B`** *(MMDiT)* | `25.64 GiB` | **`WarpBit-H4`** *(4.125-bit)* | **`6.71 GiB`** | **`8.90 GiB`** | **Single 12 GB GPU** *(3.1 GiB spare!)* |
-| **`Tencent HunyuanVideo-13B`** *(MMDiT)* | `25.64 GiB` | **`v0.2 T2.5-1024S-X10`** | **`5.27 GiB`** | **`~7.4 GiB`** | **Single 8 GB+ GPU** *(RMSE `20.83% -> 15.70%`!)* |
-
-```bash
-# 1. Stream-quantize any Qwen-Image-2512 / Wan2.2 / LTX-2 / HunyuanVideo checkpoint (< 3 GiB host RAM, zero mmap!)
-python -m warpbit.dit.quantize --src ./Qwen-Image-2512/transformer --out ./Qwen-Image-2512-T25/transformer --mode t25_x10
-
-# 2. Run flagship Image & Video DiTs on a single 8–12 GB GPU (zero CPU block offload!)
-python examples/run_qwen_image_12gb.py --base-dir ./Qwen-Image-2512 --dit-ckpt ./Qwen-Image-2512-T25/transformer
-python examples/run_wan22_a14b_12gb.py --high-ckpt ./Wan22-H4/transformer --low-ckpt ./Wan22-H4/transformer_2
-python examples/run_ltx2_19b_12gb.py --dit-ckpt ./LTX2-H4/transformer
-python examples/run_hunyuan13b_12gb.py --dit-ckpt ./Hunyuan13B-H4/transformer
+set_dit_fast_fp16_acc(True)  # GeForce 40.6 TFLOPS FP16-acc with max(|x|)<=8.0 spike guard
+with warpbit_sage_sdpa_context(enabled=True):  # Pure-Triton INT8-QK + FP16acc-PV 3D Attention
+    out = transformer(...)
 ```
 
 ---
 
-## Installation
+## Pre-Quantized v0.6 Checkpoints (12 Models)
 
-Requirements: Linux / WSL2, NVIDIA GPU (`sm_80` / `sm_86` / `sm_89` / `sm_90`), CUDA Toolkit (`nvcc`), PyTorch ≥ 2.3, vLLM ≥ 0.30.
+All 12 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
+
+| Model | Track / Format | GPU VRAM | Verified RTX 3060 12GB Result | HuggingFace | ModelScope |
+| :--- | :---: | :---: | :--- | :---: | :---: |
+| **`Qwen3.5-9B-WarpBit-H4`** | `4.125b` H4-Chirp | `4.30 GiB` | `415.67 tok/s` (`B=16`) · `96%` ARC-C · `92%` GSM8K | [HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
+| **`Qwen3.8-27B-WarpBit-v6`** | `2.00b` F2 + SVD16 | `7.45 GiB` | `17.6 tok/s` · `100%` ARC-E · `94%` ARC-C · `90%` Code | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-v6) | [MS](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **`Qwen4-35B-A3B-WarpBit-1Bit`** | `1.00b` 256E MoE + MTP | `6.92 GiB` | `40.0 tok/s` B=1 · **`58.87 tok/s` Lossless MTP** | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-1Bit) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-1Bit) |
+| **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | `1.50b` 128E Omni MoE | `8.38 GiB` | `0.289 ms` 1-launch 3D MoE · `8.86/19.84 dB` SQNR | [HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
+| **`Qwen-Image-2512-WarpBit-H4`** | `4.125b` H4-Chirp | `10.08 GiB` | `10.85 s/step` (`1024×1024`, crisp calligraphy) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
+| **`Qwen-Image-2512-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.40 GiB`** | **`4.45 s/pass`** (`7.00G` peak, `cos 0.99996`) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-T2.5) |
+| **`HunyuanVideo-13B-WarpBit-H4`** | `4.125b` H4-Chirp | `6.72 GiB` | `46.66 s/step` (`768×448×33f`) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-H4) |
+| **`HunyuanVideo-13B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`4.94 GiB`** | **`15.31 s/step`** (`7.11G` peak, **`3.26×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-T2.5) |
+| **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125b` H4-Chirp | `7.25 GiB` | `68.69 s/pass` (`832×480×33f`) | [HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-H4) |
+| **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | `v6 F2-X10` | **`4.57 GiB`** | **`26.87 s/pass`** (`8.11G` peak, **`2.56×`** vs H4) | [HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-T2.5) |
+| **`LTX-2-19B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `9.64 GiB` | `6.62 s/pass` (`768×512×49f` Audio+Video) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-H4) |
+| **`LTX-2-19B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.22 GiB`** | **`4.30 s/pass`** (`6.86G` peak, **`3.37×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-T2.5) |
+
+---
+
+## Installation & Quick Start
+
+Requirements: Linux / WSL2, NVIDIA GPU (`sm_80` / `sm_86` / `sm_89` / `sm_90` / `sm_120`), CUDA Toolkit (`nvcc`), PyTorch ≥ 2.4, Triton ≥ 3.0, vLLM ≥ 0.30.
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
 cd WarpBit
 
-# 1. Install package
 pip install --no-build-isolation -e .
-
-# 2. Compile CUDA kernels (auto-detects your GPU sm_XX architecture)
-warpbit build
-
-# 3. Verify GPU, vLLM, and compiled shared libraries
-warpbit doctor
+warpbit build      # Compiles H4, 256S Dual-Pipe, and 1024S F2-FastReg-v3 kernels
+warpbit doctor     # Verifies GPU, CUDA libraries, and vLLM integration
+warpbit v6-verify  # Runs v0.6 native self-test suite
 ```
-
----
-
-## Pre-Quantized Checkpoints
-
-Ready-to-run self-contained checkpoints on HuggingFace (no local quantization step required):
-
-| Checkpoint | Format | GPU Weights | Target Hardware | HuggingFace Repo |
-| :--- | :---: | :---: | :---: | :--- |
-| **`Qwen3.5-9B-WarpBit-H4`** | `4.125-bit` H4-G128-GPTQ | `4.59 GiB` | 8 GB–16 GB+ GPUs (high concurrency) | [`Jugan1996/Qwen3.5-9B-WarpBit-H4`](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) |
-| **`Qwen3.5-27B-WarpBit-T2.5`** | **`2.625-bit` 256-State Dual-Pipe + Zero-Copy Embed** | **`8.28 GiB`** | Single 12 GB+ GPUs (**`24.5 tok/s`**, `+2.48 GiB` KV) | [`Jugan1996/Qwen3.5-27B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Qwen3.5-27B-WarpBit-T2.5) |
-| **`Qwen-Image-2512-WarpBit-H4`** | **`4.125-bit` Native BF16 + Block-0 Gate Surgery** | **`9.95 GiB`** *(10.70 GiB peak)* | Single 12 GB+ GPUs (`t=0.05` cos `0.9969`, zero grid!) | [`Jugan1996/Qwen-Image-2512-WarpBit-H4`](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) |
-| **`Qwen-Image-2512-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` + Block-0 Gate Surgery** | **`7.30 GiB`** *(8.06 GiB peak)* | Single **8 GB+** GPUs (`-80.8%` VRAM, `t=0.05` cos `0.9960`!) | [`Jugan1996/Qwen-Image-2512-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) |
-| **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125-bit` DiT H4 + AdaLN Protection | `7.26 GiB/expert` *(9.55 GiB peak)* | Single 12 GB+ GPUs (zero block offload) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) |
-| **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` (0-LUT + All-40 XAttn H4)** | **`5.20 GiB/expert`** *(~7.6 GiB peak)* | Single **8 GB+** GPUs (5.1× shrink, RMSE `17.27%`) | [`Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) |
-| **`LTX-2-19B-WarpBit-H4`** | `4.125-bit` Audio+Video Joint DiT | `9.50 GiB` *(10.80 GiB peak)* | Single 12 GB+ GPUs (+ 24kHz Stereo Audio) | [`Jugan1996/LTX-2-19B-WarpBit-H4`](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) |
-| **`LTX-2-19B-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` Audio+Video Joint DiT** | **`7.09 GiB`** *(~8.4 GiB peak)* | Single 10–12 GB+ GPUs (`24.03 dB` PSNR, 2.4× faster!) | [`Jugan1996/LTX-2-19B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) |
-| **`HunyuanVideo-13B-WarpBit-H4`** | `4.125-bit` MMDiT H4 | `6.71 GiB` *(8.90 GiB peak)* | Single 12 GB+ GPUs (3.1 GiB spare) | [`Jugan1996/HunyuanVideo-13B-WarpBit-H4`](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) |
-| **`HunyuanVideo-13B-WarpBit-T2.5`** | **`v0.2` `T2.5-1024S-X10` MMDiT** | **`5.27 GiB`** *(~7.4 GiB peak)* | Single **8 GB+** GPUs (RMSE `15.70%`) | [`Jugan1996/HunyuanVideo-13B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) |
-
----
-
-## Quick Start
-
-WarpBit's unified vLLM plugin automatically detects whether a checkpoint directory is **WarpBit-H4** or **WarpBit-T2.5** (and transparently passes standard AWQ/GPTQ/BF16 models straight through to vLLM).
-
-### 1. Launch an OpenAI-Compatible API Server
 
 ```bash
-# Serve WarpBit-H4 (4.125-bit, high concurrency)
-warpbit serve /path/to/Qwen3.5-9B-H4-G128-GPTQ \
-  --host 0.0.0.0 --port 8000 \
-  --max-model-len 8192 \
-  --language-model-only
-
-# Serve WarpBit-T2.5 (27B inside 12 GB VRAM)
-warpbit serve /path/to/Qwen3.5-27B-T2p5-LDLQ \
-  --host 0.0.0.0 --port 8000 \
-  --max-model-len 4096 \
-  --max-num-seqs 1 \
-  --max-num-batched-tokens 512 \
-  --gpu-memory-utilization 0.95 \
-  --language-model-only
-```
-
-### 2. Run a 10-Second Smoke Test
-
-```bash
-warpbit smoke /path/to/Qwen3.5-9B-H4-G128-GPTQ
-warpbit smoke /path/to/Qwen3.5-27B-T2p5-LDLQ
-```
-
-### 3. Quantize Your Own Model
-
-```bash
-# Fast zero-calibration H4-G128 RTN quantization
-python quant/quantize_h4_rtn.py --help
-
-# High-accuracy Hadamard-domain Hessian GPTQ quantization
-python quant/quantize_h4_gptq.py --help
-
-# Extreme 2.5-bit 1024-state 0-LUT 1-IMUL + Full 64-Layer Cholesky LDLQ quantization (v0.2)
-python quant/cloud_quantize_qwen35_27b_v02_1imul_ldlq.py
-
-# Legacy v0.1 256-state Dual-Pipeline Bitshift Trellis quantization
-python quant/quantize_t25_ldlq.py --help
+# Serve WarpBit-H4 or WarpBit v0.6 F2 LLMs via OpenAI-compatible vLLM API
+warpbit serve /path/to/Qwen3.5-9B-WarpBit-H4 --host 0.0.0.0 --port 8000 --max-model-len 4096 --language-model-only
+warpbit serve /path/to/Qwen3.8-27B-WarpBit-v6 --host 0.0.0.0 --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.95 --language-model-only
 ```
 
 ---
 
-## Architecture Generality
+## Enterprise & Commercial Solutions — WarpBit Vault & Private Quantizer Factory
 
-All CUDA operators target generic 2D linear projections $Y = X W^\top$ (`Rows % 16 == 0, K % 128 == 0`) and quantized vocabulary lookups — compatible with **Transformer (Llama / Qwen / Mistral / DeepSeek), Hybrid Linear-Attention / Mamba / Gated DeltaNet, MoE, DiT, and Whisper** architectures.
+- **🔒 WarpBit Vault (Closed-Source Commercial SDK)**: 384-Byte Native64 Gauge Key Vault keeps weights & scales **100% cryptographically locked on disk and in GPU VRAM** (`8.0000 b/B` entropy, `wrong_key_cos ≈ 0.000`), expanding transiently inside GPU SM registers/SMEM — plus `4.65 ms/client` zero-requantization anti-collusion forensic watermarks.
+- **🏭 Turnkey Compression & Multi-Platform Kernel Engineering**: Private v0.6 native quantizer factory (`H4` / `256S Dual-Pipe` / `1024S 1-2 Bit` / `Polyglot`) and custom kernel porting for **NVIDIA (RTX 4090 / L40S / A100 / H100 / Blackwell), AMD ROCm, Hygon DCU, and Huawei Ascend**.
 
----
-
-## Enterprise & Commercial Solutions — WarpBit Vault
-
-Need **on-premise IP protection for proprietary fine-tuned weights** or **custom multi-GPU kernel tuning**?
-
-- **🔒 WarpBit Vault (Closed-Source Commercial SDK):** Keeps model weights and FP16 scales **100% encrypted in disk & GPU VRAM** (`8.0000 b/B` Shannon entropy, `49.33%` 1-bit key avalanche) and decrypts transiently inside **GPU SM registers for ~2 ns** directly into Tensor Core `mma.f16` — **zero plaintext ever written back to VRAM, `max_err = 0.0` bitwise exact**, and **still faster + 39% smaller than plaintext official vLLM AWQ-Marlin**.
-- **⚙️ Custom Model Compression & GPU Optimization:** Turnkey `H4` / `T2.5` quantization, accuracy calibration, and custom CUDA kernel tuning for **RTX 4090 (`sm_89`), L20, L40S, A100, and H100 (`sm_90`)** production deployments.
-
-For commercial licensing (AGPL-free), **WarpBit Vault** 7-day black-box PoC trial keys, or custom model/GPU optimization inquiries:
+For AGPL-free commercial licensing, WarpBit Vault PoC trial keys, or enterprise model compression:
 - **Email**: [founder@lishudijun.com](mailto:founder@lishudijun.com)
 - **WeChat**: `MG31t96`
 
@@ -227,9 +174,4 @@ For commercial licensing (AGPL-free), **WarpBit Vault** 7-day black-box PoC tria
 
 ## License
 
-**WarpBit** is dual-licensed under the [**GNU Affero General Public License v3.0 (AGPL-3.0)**](LICENSE) and a [**Commercial License**](COMMERCIAL_LICENSE.md):
-
-- **Personal, academic, and open-source use:** Free under [AGPL-3.0](LICENSE).
-- **Closed-source commercial products, appliances, or proprietary API services:** Require a [Commercial License](COMMERCIAL_LICENSE.md) (no AGPL-3.0 copyleft obligations).
-- **WarpBit Vault (in-register ciphertext inference DRM):** Closed-source commercial SDK licensed separately.
-- **Pre-quantized weights (HuggingFace):** Governed by their respective upstream base-model licenses.
+**WarpBit** inference runtime and CUDA/Triton kernels are dual-licensed under the [**GNU Affero General Public License v3.0 (AGPL-3.0)**](LICENSE) and a [**Commercial License**](COMMERCIAL_LICENSE.md). Pre-quantized checkpoints are governed by their respective upstream base-model licenses.

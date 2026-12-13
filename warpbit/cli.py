@@ -58,7 +58,21 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         p = lib_dir / name
         status = f"OK ({p.stat().st_size / 1024:.0f} KB)" if p.exists() else "MISSING (run `warpbit build`)"
         print(f"  - {name:<20}: {status}")
+    csrc_dir = Path(__file__).resolve().parent.parent / "csrc"
+    print("WarpBit v6 Extensions:")
+    for name in ("f2_fastreg_v3.cu", "polyglot_f2_kernels.cu"):
+        p = csrc_dir / name
+        print(f"  - {name:<24}: {'READY' if p.exists() else 'MISSING'}")
     return 0
+
+
+def cmd_v6_verify(_args: argparse.Namespace) -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    test_py = repo_root / "tests" / "verify_warpbit_v6.py"
+    if not test_py.exists():
+        print(f"ERROR: v6 verification script not found at {test_py}", file=sys.stderr)
+        return 1
+    return subprocess.call([sys.executable, str(test_py)])
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -83,20 +97,20 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     install_vllm_patch()
     from vllm import LLM, SamplingParams
 
-    max_seqs = 1 if fmt in ("t25", "t25_1024s") else args.max_num_seqs
-    gpu_util = 0.95 if fmt in ("t25", "t25_1024s") else args.gpu_memory_utilization
+    max_seqs = 1 if fmt in ("t25", "t25_1024s", "v6_f2") else args.max_num_seqs
+    gpu_util = 0.95 if fmt in ("t25", "t25_1024s", "v6_f2") else args.gpu_memory_utilization
     kwargs = dict(
         model=args.model,
         dtype="half",
         max_model_len=args.max_model_len,
         max_num_seqs=max_seqs,
-        max_num_batched_tokens=512 if fmt in ("t25", "t25_1024s") else args.max_model_len,
+        max_num_batched_tokens=512 if fmt in ("t25", "t25_1024s", "v6_f2") else args.max_model_len,
         gpu_memory_utilization=gpu_util,
         language_model_only=True,
         enable_prefix_caching=False,
         trust_remote_code=True,
     )
-    if fmt == "t25":
+    if fmt in ("t25", "v6_f2"):
         kwargs["max_num_batched_tokens"] = 512
 
     t0 = time.perf_counter()
@@ -142,6 +156,9 @@ def main() -> int:
     p_smoke.add_argument("--max-tokens", type=int, default=96)
     p_smoke.add_argument("--gpu-memory-utilization", type=float, default=0.92)
     p_smoke.set_defaults(func=cmd_smoke)
+
+    p_v6 = sub.add_parser("v6-verify", help="Compile & run full GPU verification of WarpBit v6 extensions")
+    p_v6.set_defaults(func=cmd_v6_verify)
 
     args = parser.parse_args()
     return args.func(args)
