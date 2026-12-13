@@ -32,7 +32,7 @@ from transformers import (
 from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaRotaryEmbedding
 
 from warpbit.dit import clear_dit_scratch, enable_dit_warm_cache, load_warpbit_dit_into_module
-from warpbit.dit.quantize import StreamingSafetensorsReader
+from warpbit.dit.loader import StreamingSafetensorsReader
 
 HY_PROMPT_TEMPLATE = (
     "<|start_header_id|>system<|end_header_id|>\n\n"

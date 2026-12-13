@@ -4,13 +4,67 @@ from __future__ import annotations
 
 import gc
 import json
+import struct
 from pathlib import Path
 
 import torch
 import torch.nn as nn
 
 from .linear import WarpBitH4DiTLinear, WarpBitT25DiTLinear, WarpBitT25_1024SDiTLinear, WarpBitV6F2DiTLinear
-from .quantize import StreamingSafetensorsReader
+
+_ST_DTYPE_MAP = {
+    "F16": torch.float16,
+    "BF16": torch.bfloat16,
+    "F32": torch.float32,
+    "F64": torch.float64,
+    "I8": torch.int8,
+    "U8": torch.uint8,
+    "I16": torch.int16,
+    "I32": torch.int32,
+    "I64": torch.int64,
+    "BOOL": torch.bool,
+}
+
+
+class StreamingSafetensorsReader:
+    """Zero-mmap, O(1)-RAM safetensors reader using direct file seek/read."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self._fp = open(self.path, "rb")
+        hlen = struct.unpack("<Q", self._fp.read(8))[0]
+        raw_hdr = self._fp.read(hlen)
+        hdr = json.loads(raw_hdr.decode("utf-8"))
+        self._data_base = 8 + hlen
+        self._meta = {k: v for k, v in hdr.items() if k != "__metadata__"}
+
+    def keys(self) -> list[str]:
+        return list(self._meta.keys())
+
+    def get_tensor(self, key: str) -> torch.Tensor:
+        info = self._meta[key]
+        dtype = _ST_DTYPE_MAP[info["dtype"]]
+        shape = tuple(info["shape"])
+        start, end = info["data_offsets"]
+        nbytes = end - start
+        if nbytes == 0:
+            return torch.empty(shape, dtype=dtype)
+        self._fp.seek(self._data_base + start)
+        buf = bytearray(nbytes)
+        mv = memoryview(buf)
+        got = 0
+        while got < nbytes:
+            n = self._fp.readinto(mv[got:])
+            if not n:
+                raise EOFError(f"Unexpected EOF reading {key} from {self.path}")
+            got += n
+        return torch.frombuffer(buf, dtype=dtype).reshape(shape)
+
+    def __enter__(self) -> "StreamingSafetensorsReader":
+        return self
+
+    def __exit__(self, *args) -> None:
+        self._fp.close()
 
 
 def _set_submodule(root: nn.Module, dotted_name: str, new_module: nn.Module) -> None:
