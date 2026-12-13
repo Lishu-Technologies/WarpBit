@@ -25,8 +25,9 @@ _TMP_BUF_H4 = None
 _PREFILL_BUF_H4 = None
 _TMP_BUF_T25 = None
 _PREFILL_BUF_T25 = None
-<<<<<<< HEAD
 _CHIRP128_F16: dict[torch.device, torch.Tensor] = {}
+_SHARED_EMBED_METHOD = None
+_SHARED_LMHEAD_BUFFERS = None  # (h4_qt, h4_s, rows, k)
 
 
 def _get_chirp128_f16(device: torch.device) -> torch.Tensor:
@@ -42,10 +43,6 @@ def _get_chirp128_f16(device: torch.device) -> torch.Tensor:
         d = torch.tensor(signs, device=device, dtype=torch.float32)
         _CHIRP128_F16[device] = ((H * d.unsqueeze(0)) @ H).to(torch.float16).contiguous()
     return _CHIRP128_F16[device]
-=======
-_SHARED_EMBED_METHOD = None
-_SHARED_LMHEAD_BUFFERS = None  # (h4_qt, h4_s, rows, k)
->>>>>>> origin/main
 
 
 def detect_checkpoint_format(model_dir: str | Path) -> str | None:
