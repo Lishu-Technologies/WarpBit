@@ -35,9 +35,13 @@ echo "  (3/4) Compiling t25_1024s_kernels.cu -> libwarpbit_t25_1024s.so"
 "$NVCC_BIN" -O3 --use_fast_math -arch="$ARCH" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/t25_1024s_kernels.cu" -o "$OUT_DIR/libwarpbit_t25_1024s.so"
 
-echo "  (4/4) Compiling zc_embed.cu -> libwarpbit_zc.so"
+echo "  (4/5) Compiling zc_embed.cu -> libwarpbit_zc.so"
 "$NVCC_BIN" -O3 -arch="$ARCH" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/zc_embed.cu" -o "$OUT_DIR/libwarpbit_zc.so"
+
+echo "  (5/5) Compiling f2_256s_dualpipe.cu -> libwarpbit_256s.so"
+"$NVCC_BIN" -O3 -arch="$ARCH" -Xcompiler -fPIC -shared \
+  "$SCRIPT_DIR/f2_256s_dualpipe.cu" -o "$OUT_DIR/libwarpbit_256s.so"
 
 ls -lh "$OUT_DIR"/libwarpbit_*.so
 echo "[WarpBit build] SUCCESS"

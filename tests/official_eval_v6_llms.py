@@ -100,7 +100,7 @@ def main():
     print(f"=== OFFICIAL EVALUATION: {args.model_dir} (format={fmt}) ===", flush=True)
 
     from vllm import LLM, SamplingParams
-    is_lowbit = fmt in ("v6_f2", "t25", "t25_1024s")
+    is_lowbit = fmt in ("v6_f2", "v6_256s", "t25", "t25_1024s")
     llm = LLM(
         model=args.model_dir,
         dtype="half",

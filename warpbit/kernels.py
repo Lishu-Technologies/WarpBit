@@ -9,6 +9,7 @@ from pathlib import Path
 _LIB_H4 = None
 _LIB_T25 = None
 _LIB_T25_1024S = None
+_LIB_F2_256S = None
 _LIB_ZC = None
 
 
@@ -134,6 +135,26 @@ def get_t25_1024s_lib() -> ctypes.CDLL:
                 ]
         _LIB_T25_1024S = lib
     return _LIB_T25_1024S
+
+
+def get_f2_256s_lib() -> ctypes.CDLL:
+    """Load the WarpBit v0.6 384B-Keyed 256-State Dual-Pipeline (2.00b & 2.50b) CUDA library."""
+    global _LIB_F2_256S
+    if _LIB_F2_256S is None:
+        p = os.environ.get("WARPBIT_256S_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_256s.so", "libf2_256s.so")
+        lib = ctypes.CDLL(str(so_path))
+        lib.f2_256s_set_vault_keys.argtypes = [ctypes.c_uint32] * 4
+        lib.launch_viterbi_256s_2b.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_void_p]
+        lib.launch_pack_256s_2b.argtypes = [ctypes.c_void_p] * 2 + [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        lib.launch_decode_256s_2b_rows.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
+        lib.launch_f2_256s_2b_b1.argtypes = [ctypes.c_void_p] * 5 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+        lib.launch_viterbi_256s_2p5.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_void_p]
+        lib.launch_pack_256s_2p5.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        lib.launch_decode_256s_2p5_rows.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
+        lib.launch_f2_256s_2p5_b1.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+        _LIB_F2_256S = lib
+    return _LIB_F2_256S
 
 
 def get_zc_lib() -> ctypes.CDLL:

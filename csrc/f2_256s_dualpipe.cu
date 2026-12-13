@@ -381,6 +381,112 @@ __global__ void viterbi256_2p5_keyed_kernel(
     }
 }
 
+__global__ void pack_256s_2p5_tiled_kernel(
+    const u8* __restrict__ syms,  // [rows, groups, 64] (values 0..31)
+    uint4* __restrict__ q_u4,     // [rows/16, groups/2, 2, 32]
+    u32* __restrict__ q_u1,       // [rows/16, groups/2, 2, 32]
+    int rows, int k
+) {
+    const int pgroups = k >> 8;
+    const int groups = k >> 7;
+    const int total = (rows >> 4) * pgroups * 32;
+    const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= total) return;
+
+    const int lane = tid & 31;
+    const int blk = tid >> 5;
+    const int pg = blk % pgroups;
+    const int rt = blk / pgroups;
+    const int g = lane >> 2;
+    const int t = lane & 3;
+
+    auto pack16 = [](const u8* sp, u32& lo, u32& mid, u32& hi) {
+        unsigned long long w0 = 0ULL;
+        u32 w1 = 0u;
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) {
+            u32 v = (u32)(sp[i] & 31u);
+            int bit = i * 5;
+            if (bit + 5 <= 64) {
+                w0 |= ((unsigned long long)v) << bit;
+            } else if (bit < 64) {
+                w0 |= ((unsigned long long)v) << bit;
+                w1 |= v >> (64 - bit);
+            } else {
+                w1 |= v << (bit - 64);
+            }
+        }
+        lo  = (u32)(w0 & 0xFFFFFFFFULL);
+        mid = (u32)(w0 >> 32);
+        hi  = w1 & 0xFFFFu;
+    };
+
+    for (int half = 0; half < 2; ++half) {
+        const int r = rt * 16 + half * 8 + g;
+        const u8* s0 = syms + ((size_t)r * groups + (pg * 2 + 0)) * 64 + t * 16;
+        const u8* s1 = syms + ((size_t)r * groups + (pg * 2 + 1)) * 64 + t * 16;
+        u32 lo0, mid0, hi0, lo1, mid1, hi1;
+        pack16(s0, lo0, mid0, hi0);
+        pack16(s1, lo1, mid1, hi1);
+        const size_t idx = ((size_t)blk * 2 + half) * 32 + lane;
+        q_u4[idx] = make_uint4(
+            lo0,
+            mid0,
+            (hi0 & 0xFFFFu) | ((lo1 & 0xFFFFu) << 16),
+            (lo1 >> 16) | ((mid1 & 0xFFFFu) << 16)
+        );
+        q_u1[idx] = (mid1 >> 16) | ((hi1 & 0xFFFFu) << 16);
+    }
+}
+
+__global__ void decode_256s_2p5_rows_fp16_kernel(
+    const uint4* __restrict__ q_u4, const u32* __restrict__ q_u1, const u16* __restrict__ scales,
+    u32* __restrict__ out_fp16x2, int r_start, int r_count, int k
+) {
+    const u32 k0 = d_256s_k0, k1 = d_256s_k1, k2 = d_256s_k2, k3 = d_256s_k3;
+    const int pgroups = k >> 8, groups = k >> 7, r_tiles = r_count >> 4;
+    const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= r_tiles * pgroups * 32) return;
+    const int lane = tid & 31, blk = tid >> 5, pg = blk % pgroups, rt_local = blk / pgroups;
+    const int rt_global = (r_start >> 4) + rt_local;
+    const int g = lane >> 2, t = lane & 3, k_pairs = k >> 1;
+
+    for (int half = 0; half < 2; ++half) {
+        const int r_local = rt_local * 16 + half * 8 + g;
+        const int r_global = r_start + r_local;
+        const size_t idx = (((size_t)rt_global * pgroups + pg) * 2 + half) * 32 + lane;
+        const uint4 a = q_u4[idx];
+        const u32 b = q_u1[idx];
+
+        for (int gi = 0; gi < 2; ++gi) {
+            const u32 lo  = (gi == 0) ? a.x : ((a.z >> 16) | (a.w << 16));
+            const u32 mid = (gi == 0) ? a.y : ((a.w >> 16) | (b << 16));
+            const u32 hi  = (gi == 0) ? (a.z & 0xFFFFu) : (b >> 16);
+            const u32 sh = __shfl_up_sync(0xffffffffu, tail8_hi16(hi), 1);
+            u32 w = (t == 0) ? 0u : sh;
+            const u16 sf = scales[(size_t)r_global * groups + pg * 2 + gi];
+            const u32 sc2 = (u32)sf | ((u32)sf << 16);
+            u32* dst = out_fp16x2 + (size_t)r_local * k_pairs + (((pg * 2 + gi) << 7) + (t << 5)) / 2;
+
+            u32 m3 = mid >> 3;
+            u32 s6 = (lo >> 30) | ((mid & 7u) << 2);
+            u32 rm = (mid >> 28) | (hi << 4);
+            u32 syms[16] = {
+                lo & 31u, bfe5(lo, 5), bfe5(lo, 10), bfe5(lo, 15), bfe5(lo, 20), bfe5(lo, 25),
+                s6,
+                m3 & 31u, bfe5(m3, 5), bfe5(m3, 10), bfe5(m3, 15), bfe5(m3, 20),
+                rm & 31u, bfe5(rm, 5), bfe5(rm, 10), bfe5(rm, 15)
+            };
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) {
+                w = step_w13(w, syms[i]);
+                u32 p2 = keyed_ih_f16x2(w, k0, k1, k2, k3);
+                asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[i]) : "r"(p2), "r"(sc2));
+            }
+        }
+    }
+}
+
 template <int WARPS, int MIN_BLKS, int RATIO>
 __global__ void __launch_bounds__(WARPS * 32, MIN_BLKS)
 f2_256s_2p5_dualpipe_kernel(
@@ -554,6 +660,16 @@ void launch_f2_256s_2b_b1(
 void launch_viterbi_256s_2p5(const float* w_scaled, float* w_hat_raw, u8* syms_out, int n_blocks, void* stream) {
     if (n_blocks <= 0) return;
     viterbi256_2p5_keyed_kernel<<<n_blocks, 256, 0, (cudaStream_t)stream>>>(w_scaled, w_hat_raw, syms_out, n_blocks);
+}
+
+void launch_pack_256s_2p5(const u8* syms, uint4* q_u4, u32* q_u1, int rows, int k, void* stream) {
+    const int total = (rows >> 4) * (k >> 8) * 32;
+    pack_256s_2p5_tiled_kernel<<<(total + 255) / 256, 256, 0, (cudaStream_t)stream>>>(syms, q_u4, q_u1, rows, k);
+}
+
+void launch_decode_256s_2p5_rows(const uint4* q_u4, const u32* q_u1, const u16* s, u32* out_fp16x2, int r_start, int r_count, int k, void* stream) {
+    const int total = (r_count >> 4) * (k >> 8) * 32;
+    decode_256s_2p5_rows_fp16_kernel<<<(total + 255) / 256, 256, 0, (cudaStream_t)stream>>>(q_u4, q_u1, s, out_fp16x2, r_start, r_count, k);
 }
 
 void launch_f2_256s_2p5_b1(
