@@ -199,6 +199,7 @@ warpbit serve /path/to/Qwen3.8-27B-WarpBit-v6 --host 0.0.0.0 --port 8000 --max-m
 ## Enterprise & Commercial Solutions — WarpBit Vault & Private Quantizer Factory
 
 - **🔒 WarpBit Vault (Closed-Source Commercial SDK)**: 384-Byte Native64 Gauge Key Vault keeps weights & scales **100% cryptographically locked on disk and in GPU VRAM** (`8.0000 b/B` entropy, `wrong_key_cos ≈ 0.000`), expanding transiently inside GPU SM registers/SMEM — plus `4.65 ms/client` zero-requantization anti-collusion forensic watermarks.
+- **⚡ WarpVec 2.0 Sister Project ([`Lishu-Technologies/WarpVec`](https://github.com/Lishu-Technologies/WarpVec))**: Zero-training, zero-codebook, 0-LUT `__popc` & 384B-Vault **Encrypted Cloud RAG** vector compression (`64 B/vec`, `92.89%` recall @ `1.02 b/d`, `0.288 ms` on 1M vectors, `0.00%` wrong-key leak).
 - **🏭 Turnkey Compression & Multi-Platform Kernel Engineering**: Private v0.6 native quantizer factory (`H4` / `256S Dual-Pipe` / `1024S 1-2 Bit` / `Polyglot`) and custom kernel porting for **NVIDIA (RTX 4090 / L40S / A100 / H100 / Blackwell), AMD ROCm, Hygon DCU, and Huawei Ascend**.
 
 For AGPL-free commercial licensing, WarpBit Vault PoC trial keys, or enterprise model compression:
