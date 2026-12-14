@@ -176,7 +176,8 @@ __global__ void build_f2_tables_kernel(
         int ns = bn ^ u;
         float w0, w1;
         f2_decode_pair(s, u, ns, w0, w1);
-        int sl = atomicAdd(&fill_cnt[ns], 1);
+        // Deterministic zero-atomic slot: f2_base_next is a bijection, so each (ns, u) has a unique s!
+        int sl = u;
         int idx = ns * B + sl;
         prev_src[idx] = (int16_t)s;
         prev_u[idx] = (uint8_t)u;
