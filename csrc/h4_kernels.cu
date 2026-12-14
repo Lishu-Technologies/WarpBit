@@ -42,10 +42,15 @@ __device__ __forceinline__ u32 dequant_pair_shift(u32 q, int shift) {
 __device__ __forceinline__ void mma_f16(
     float (&d)[4], u32 a0, u32 a1, u32 a2, u32 a3, u32 b0, u32 b1
 ) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     asm("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 "
         "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
         : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3])
         : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+#else
+    // Turing (sm_75) stub: allows h4_pack_tiled & F2-Chirp quantization on T4 without sm_80 MMA
+    (void)d; (void)a0; (void)a1; (void)a2; (void)a3; (void)b0; (void)b1;
+#endif
 }
 
 // Block-128 Fast Walsh-Hadamard Transform (normalized by 1/sqrt(128)) on x[M, K] FP16 -> out[M, K] FP16.
@@ -472,7 +477,11 @@ __global__ void h4_embed_fp16_kernel(
         float a = ((int)(b & 15u) - 8) * s;
         float c = ((int)(b >> 4) - 8) * s;
         u32 h;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
         asm("cvt.rn.f16x2.f32 %0, %2, %1;" : "=r"(h) : "f"(a), "f"(c));
+#else
+        h = (u32)h4_f16(a) | ((u32)h4_f16(c) << 16);
+#endif
         dst[j] = h;
     }
 }
