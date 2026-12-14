@@ -2,21 +2,21 @@
 
 # ⚡ WarpBit v0.6
 
-**100% Native Zero-Distillation Register-Level CUDA & Triton Kernels for LLMs (vLLM), 1-Bit MoE + MTP, & Flagship Image/Video DiTs (Diffusers / ComfyUI)**
+**100% Native Zero-Distillation Register-Level CUDA, AMD ROCm/HIP & Triton Kernels for LLMs (vLLM), 1-Bit MoE + MTP, & Flagship Image/Video DiTs (Diffusers / ComfyUI)**
 
 *Zero GPTQ · Zero Cholesky LDLQ · Zero Calibration Data · Zero Post-Hoc KL Distillation · 384-Byte Cryptographic Key Vault*
 
-*Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit / 1.5-Bit)** up to **`60.27 tok/s` Lossless Native MTP** (`9.90` WT2 PPL in `8.84 GiB` T1.5, or `6.92 GiB` 1Bit **co-resident with `920K` GPU / `1M–10M+` Infinite Context**), **Gemma-4-31B-it (256S Dual-Pipe)** at **`18.15 tok/s`** (`100%` ARC-E, `96%` GSM8K in `9.63 GiB`), **Qwen3.8-27B (256S Dual-Pipe)** at **`22.42 tok/s`** (`8.13` WT2 PPL, `100%` Code), **Qwen3.5-9B-H4** up to **`415.67 tok/s`** (`1.39M` GPU-resident KV!), **MiniMax-H3-Image (33.1B)** in **`9.45 GiB`** (`13.25 s/pass`), **LTX-2.5-22B Audio+Video** in **`7.07 GiB`** (`4.32 s/pass`), and **Wan2.2-I2V-A14B** in **`4.56 GiB/expert`** — all **zero-offload on a single 12 GB RTX 3060**.*
+*Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit / 1.5-Bit)** up to **`60.27 tok/s` Lossless Native MTP** (`9.90` WT2 PPL in `8.84 GiB` T1.5, or `6.92 GiB` 1Bit **co-resident with `920K` GPU / `1M–10M+` Infinite Context**), **Gemma-4-31B-it (256S Dual-Pipe)** at **`18.15 tok/s`** (`100%` ARC-E, `96%` GSM8K in `9.63 GiB`), **Qwen3.8-27B (256S Dual-Pipe)** at **`22.42 tok/s`** (`8.13` WT2 PPL, `100%` Code), **Qwen3.5-9B-H4** up to **`415.67 tok/s`** (`1.39M` GPU-resident KV!), **FLUX.2-dev (32.2B)** in **`8.97 GiB`** (`11.35 s/pass`), **MiniMax-H3-Image (33.1B)** in **`9.45 GiB`** (`13.25 s/pass`), **LTX-2.5-22B Audio+Video** in **`6.48 GiB`** (`4.32 s/pass`), and **Wan2.2-I2V-A14B** in **`4.56 GiB/expert`** — all **zero-offload on consumer NVIDIA RTX 30/40/50 & AMD RDNA 3/4 GPUs**.*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
 [![Enterprise Demo](https://img.shields.io/badge/Enterprise_Demo-Living_OS_Showcase-00C896.svg)](https://github.lishudijun.com/demo/#warpbit)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
-[![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
-[![Verified GPUs](https://img.shields.io/badge/Verified_Archs-RTX_30_%7C_40_%7C_50_(sm__86%2F89%2F120)-2ea44f.svg)](#verified-gpu-architecture-compatibility)
+[![CUDA & ROCm](https://img.shields.io/badge/CUDA_%2B_ROCm%2FHIP-12.x%2F13.x_%7C_ROCm_7.x-76B900.svg)](#installation--quick-start)
+[![Verified GPUs](https://img.shields.io/badge/Verified_5_Archs-RTX_30%2F40%2F50_%2B_AMD_RDNA3%2F4-2ea44f.svg)](#verified-gpu-architecture-compatibility)
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
-[![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
+[![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#installation--quick-start)
 
-[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (22 Checkpoints)**](#pre-quantized-v06-checkpoints-22-models) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (24 Checkpoints)**](#pre-quantized-v06-checkpoints-24-models) | [**5-Arch GPU Matrix (NVIDIA + AMD)**](#verified-gpu-architecture-compatibility) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -148,6 +148,16 @@ WarpBit v0.6 introduces **WarpBit-DiT Full-Turbo** (`warpbit/dit/linear.py` + ze
 | **`LTX-2-19B`** *(19B Audio+Video, `768×512×49f`)* | `37.76 GiB` | **`6.22 GiB`** | **`6.86 GiB`** *(8G Ready!)* | **`4.30 s/pass`** | **`3.37×`** vs v0.2 (`~14.5s`) | Vid **`0.999858`** / Aud **`0.999937`** |
 | **`LTX-2.5-22B`** *(22B Audio+Video, `768×512×49f`)* | `39.13 GiB` | **`6.48 GiB`** | **`7.16 GiB`** *(8G Ready!)* | **`4.32 s/pass`** | **`1.10×`** vs BF16-Opt (`5.53×` shrink) | Aud **`0.999941`** *(0 NaN)* |
 | **`MiniMax-H3-Image`** *(33.1B 6-Step PDD, `1024×1024`)* | `61.74 GiB` | **`9.54 GiB`** | **`10.58 GiB`** *(12G Fit!)* | **`13.25 s/pass`** *(`~79.5s` 6-step)* | **`6.53×` shrink** (`99.75%` quant) | **`0.999834`** *(0 NaN)* |
+| **`FLUX.2-dev`** *(32.2B Flagship, `1024×1024`)* | `60.02 GiB` | **`8.97 GiB`** | **`10.77 GiB`** *(12G Fit!)* | **`11.35 s/pass`** *(`1.19×` vs BF16-SDPA)* | **`6.69×` shrink** (`56/56` Sage) | **`0.999481`** *(0 NaN)* |
+
+### Verified Single RTX 4090 24 GB Flagship `H4-Chirp` Matrix (`4.125 b/w`, Zero CPU Offload!)
+
+| Model & Resolution (Live RTX 4090 `sm_89`) | Original BF16 | GPU Weights (`H4`) | Peak VRAM | BF16-SDPA / Full-Turbo | Cosine vs BF16 (`0 NaN`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`FLUX.2-dev-WarpBit-H4`** *(32.2B, `1024×1024`)* | `60.02 GiB` | **`15.71 GiB`** | **`17.62 GiB`** | **`2.28 s/pass`** / `2.47 s/pass` | **`0.999784`** (`56/56` Sage) |
+| **`MiniMax-H3-Image-WarpBit-H4`** *(33.1B, `1024×1024`)* | `61.74 GiB` | **`16.06 GiB`** | **`17.12 GiB`** | **`0.79 s/pass`** *(6-step `~4.7s`!)* / `0.92 s/pass` | **`0.999806`** (`50/52` Sage) |
+| **`LTX-2.5-22B-WarpBit-H4`** *(22B A+V, `768×512×49f`)* | `39.13 GiB` | **`9.77 GiB`** | **`10.40 GiB`** | **`0.91 s/pass`** / `1.06 s/pass` | Vid **`0.996451`** / Aud **`0.999943`** |
+| **`Wan2.2-I2V-A14B-WarpBit-H4`** *(27B Dual-14B, `832×480×33f`)* | `57.00 GiB` | **`7.26 GiB/exp`** | **`10.79 GiB`** | `5.84 s/pass` / **`5.36 s/pass`** | **`0.999833`** / **`0.999903`** (`80/80` Sage) |
 
 ```python
 from warpbit.dit import load_warpbit_dit_into_module, set_dit_fast_fp16_acc, warpbit_sage_sdpa_context
@@ -159,11 +169,11 @@ with warpbit_sage_sdpa_context(enabled=True):  # Pure-Triton INT8-QK + FP16acc-P
 
 ---
 
-## Pre-Quantized v0.6 Checkpoints (22 Models)
+## Pre-Quantized v0.6 Checkpoints (24 Models)
 
-All 22 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
+All 24 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
 
-| Model | Track / Format | GPU VRAM | Verified RTX 3060 12GB Result | HuggingFace | ModelScope |
+| Model | Track / Format | GPU VRAM | Verified Live GPU Result (RTX 3060 12G / RTX 4090 24G) | HuggingFace | ModelScope |
 | :--- | :---: | :---: | :--- | :---: | :---: |
 | **`Qwen3.5-9B-WarpBit-H4`** | `4.125b` H4-Chirp | `4.30 GiB` | `415.67 tok/s` (`B=16`) · WT2 PPL `9.60` · `96%` ARC-C | [HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
 | **`Qwen3.8-27B-WarpBit-v6`** | `2.50b` 256S Dual-Pipe | `8.14 GiB` | **`22.42 tok/s`** · WT2 PPL **`8.13`** · **`100%` Code pass@1** | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-v6) | [MS](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
@@ -173,49 +183,53 @@ All 22 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds
 | **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | 4-Tier Acoustic-Safe MoE | `9.36 GiB` | `23.04 tok/s` · WT2 PPL **`12.99`** · **`0.00% CER`** CN Voice | [HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
 | **`Qwen3-Coder-30B-A3B-WarpBit-T1.5`** | `1.50b` 128E Coder MoE | **`6.66 GiB`** | **`90.0%` Python `pass@1`** (`9/10`) · `19.84 tok/s` · **`8.53×` shrink** (8G GPU!) | [HF](https://huggingface.co/Jugan1996/Qwen3-Coder-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Coder-30B-A3B-WarpBit-T1.5) |
 | **`GLM-4.7-Flash-WarpBit-T1.5`** | `1.50b` 64E MLA+MoE | **`7.02 GiB`** | **`80.0%` Python `pass@1`** (`8/10`) · `14.38 tok/s` · **`7.93×` shrink** (8G GPU!) | [HF](https://huggingface.co/Jugan1996/GLM-4.7-Flash-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/GLM-4.7-Flash-WarpBit-T1.5) |
+| **`FLUX.2-dev-WarpBit-H4`** | `4.125b` H4-Chirp (24G) | `15.71 GiB` | **RTX 4090 `2.28 s/pass`** (`17.62G` peak, `cos 0.99978`, `3.82×` shrink) | [HF](https://huggingface.co/Jugan1996/FLUX.2-dev-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/FLUX.2-dev-WarpBit-H4) |
+| **`FLUX.2-dev-WarpBit-T2.5`** | `v6 F2-X10` (12G Fit!) | **`8.97 GiB`** | **RTX 3060 `11.35 s/pass`** (`10.77G` peak, `56/56` Sage, **`6.69×` shrink**!) | [HF](https://huggingface.co/Jugan1996/FLUX.2-dev-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/FLUX.2-dev-WarpBit-T2.5) |
 | **`Qwen-Image-2512-WarpBit-H4`** | `4.125b` H4-Chirp | `10.08 GiB` | `10.85 s/step` (`1024×1024`, crisp calligraphy) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
 | **`Qwen-Image-2512-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.40 GiB`** | **`4.45 s/pass`** (`7.00G` peak, `cos 0.99996`) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-T2.5) |
-| **`MiniMax-H3-Image-WarpBit-H4`** | `4.125b` H4-Chirp (24G) | `16.02 GiB` | `3.85×` shrink (`10.19%` RMSE, `99.75%` quantized, 24 GB fit) | [HF](https://huggingface.co/Jugan1996/MiniMax-H3-Image-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/MiniMax-H3-Image-WarpBit-H4) |
+| **`MiniMax-H3-Image-WarpBit-H4`** | `4.125b` H4-Chirp (24G) | `16.06 GiB` | **RTX 4090 `0.79 s/pass`** (6-step `~4.7s`! `17.12G` peak, `cos 0.99981`) | [HF](https://huggingface.co/Jugan1996/MiniMax-H3-Image-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/MiniMax-H3-Image-WarpBit-H4) |
 | **`MiniMax-H3-Image-WarpBit-T2.5`** | `v6 F2-X10` (12G Fit!) | **`9.45 GiB`** | **`13.25 s/pass`** (`10.58G` peak, **`6.53×` shrink** from 61.7G!) | [HF](https://huggingface.co/Jugan1996/MiniMax-H3-Image-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/MiniMax-H3-Image-WarpBit-T2.5) |
 | **`HunyuanVideo-13B-WarpBit-H4`** | `4.125b` H4-Chirp | `6.72 GiB` | `46.66 s/step` (`768×448×33f`) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-H4) |
 | **`HunyuanVideo-13B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`4.94 GiB`** | **`15.31 s/step`** (`7.11G` peak, **`3.26×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-T2.5) |
 | **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125b` H4-Chirp | `7.25 GiB` | `68.69 s/pass` (`832×480×33f`) | [HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-H4) |
 | **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | `v6 F2-X10` | **`4.57 GiB`** | **`26.87 s/pass`** (`8.11G` peak, **`2.56×`** vs H4) | [HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-T2.5) |
-| **`Wan2.2-I2V-A14B-WarpBit-H4`** | `4.125b` H4-Chirp I2V | `7.20 GiB/exp` | `14.40 GiB` total · `10.125%` RMSE · 12 GB active-expert fit | [HF](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-H4) |
+| **`Wan2.2-I2V-A14B-WarpBit-H4`** | `4.125b` H4-Chirp I2V | `7.26 GiB/exp` | **RTX 4090 `5.36 s/pass`** (`10.79G` peak, `80/80` Sage, `cos 0.99990`) | [HF](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-H4) |
 | **`Wan2.2-I2V-A14B-WarpBit-T2.5`** | `v6 F2-X10` I2V (8G) | **`4.56 GiB/exp`** | **`25.67 s/pass`** (`8.11G` peak, `80/80` Sage, `cos 0.9999`) | [HF](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-T2.5) |
 | **`LTX-2-19B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `9.64 GiB` | `6.62 s/pass` (`768×512×49f` Audio+Video) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-H4) |
 | **`LTX-2-19B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.22 GiB`** | **`4.30 s/pass`** (`6.86G` peak, **`3.37×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-T2.5) |
-| **`LTX-2.5-22B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `10.74 GiB` | `3.64×` shrink (`10.11%` RMSE, 12 GB GPU zero-offload) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-H4) |
+| **`LTX-2.5-22B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `9.77 GiB` | **RTX 4090 `0.91 s/pass`** (`10.40G` peak, Vid `0.9965` / Aud `0.99994`) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-H4) |
 | **`LTX-2.5-22B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.48 GiB`** | **`4.32 s/pass`** (`7.16G` peak, **`5.53×` shrink**, 8 GB ready!) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-T2.5) |
 
 ---
 
 ## Verified GPU Architecture Compatibility
 
-WarpBit v0.6 kernels (`H4-Chirp`, `256S Dual-Pipeline`, `1024S F2-FastReg-v3`, `Polyglot`, `WarpInf-F2`, and `Zero-Copy Embed`) use standard forward-compatible PTX (`mma.sync.aligned.m16n8k16`, `lop3.b32`, `__shfl_up_sync`), stay strictly within the universal `100 KB/SM` shared-memory budget, compile dual SASS+PTX (`-gencode`), isolate per-architecture extension caches (`_v6_ext/*_smXX`), and automatically fall back to forward-JIT PTX when building for Blackwell (`sm_120`) on CUDA `< 12.8`:
+WarpBit v0.6 ships a **universal single-source CUDA + AMD ROCm/HIP kernel layer** (`csrc/warpbit_compat.h` + `csrc/build.sh` + `csrc/build_hip.sh`) with **zero overhead on NVIDIA CUDA** and **32-lane sub-warp portability on AMD RDNA 3/4 & CDNA/Hygon DCU**. Every major consumer NVIDIA & AMD architecture has been **live-verified on real silicon** (`6/6 v6-verify` + `1M NIAH 5/5` + native `H4-Chirp` / `256S` / `InfKV` / `ZC`):
 
-| Architecture / Series | Compute Cap | Verification Hardware | Status & Measured Proof |
-| :--- | :---: | :--- | :--- |
-| **Ampere (RTX 30 Series)** | `sm_86` | **NVIDIA GeForce RTX 3060 12 GB** | ✅ **Live Silicon Verified** — `6/6` `.so` + `6/6` `v6-verify` PASS (`F2-FastReg-v3` 1.50b 89.1M: `0.359–0.392 ms` = **`1.59×`** vs cuBLAS BF16; all 20 checkpoints verified) |
-| **Ada Lovelace (RTX 40 Series)** | `sm_89` | **NVIDIA L4 24 GB (Ada `sm_89`)** | ✅ **Live Silicon Verified** — Native CUDA 13.0 `6/6` `.so` + `6/6` `v6-verify` PASS + `H4-Chirp` / `256S` / `1024S` live execution PASS |
-| **Blackwell (RTX 50 Series)** | `sm_120` | **NVIDIA RTX PRO 6000 Blackwell (`sm_120`)** | ✅ **Live Silicon Verified** — Native CUDA 13.0 `6/6` `.so` (11s) + `F2-FastReg-v3` 1.50b 89.1M: **`0.064 ms`** vs cuBLAS BF16 `0.128 ms` (**`1.99×` speedup**, `parity_err = 6.11e-07`, Polyglot `3.3 µs` swap + lock-free deterministic `sl = u` bijection) |
-| **Hopper / Ampere DC (H100 / A100)** | `sm_90` / `sm_80` | **CUDA 13.0 Native Toolchain** | ✅ **Native Dual SASS+PTX Verified** — `6/6` `.so` clean build (`sm_90` / `compute_90`) |
-| **AMD ROCm (MI300X / RDNA)** | `HIP` | *(Roadmap — Next Sprint)* | 🔜 Shared HIP macro stubs ready (`__HIP_PLATFORM_AMD__`); full ROCm port queued next |
+| Architecture / Series | Target ISA | Live Silicon Verified | `F2-FastReg-v3` (1.50b 89.1M) | `WarpInf-F2` 1M NIAH | `H4-Chirp128` BF16 / Proof |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| **NVIDIA RTX 30 (Ampere)** | `sm_86` | **RTX 3060 12 GB** *(CUDA 13.0)* | **`0.349 ms`** (**`1.52×`** vs BF16) | **`5/5`** · `0.506 ms` scan · `3.58 ms` E2E | ✅ `6/6` `.so` + `6/6` v6 + 20 checkpoints live |
+| **NVIDIA RTX 40 (Ada)** | `sm_89` | **RTX 4090 24 GB** *(CUDA 12.8)* & **L4 24 GB** | **`0.090 ms`** (`parity 8.34e-7`) | **`5/5`** · **`0.076 ms`** scan · `2.37 ms` E2E | ✅ `6/6` `.so` + `6/6` v6 + all 4 big 24G `H4` live |
+| **NVIDIA RTX 50 (Blackwell)** | `sm_120` | **RTX 5070 12 GB** *(CUDA 12.8)* & **RTX PRO 6000** | **`0.179 ms`** (**`1.71×`**) / **`0.064 ms`** (`1.99×`) | **`5/5`** · **`0.175 ms`** scan · `3.69 ms` E2E | ✅ `6/6` `.so` + `6/6` v6 · **`728.4 GB/s`** H4-Chirp |
+| **AMD RDNA 3 (RX 7000)** | `gfx1100` | **RX 7900 XTX 24 GB** *(ROCm 7.14 HIP)* | **`0.121 ms`** (**`3.32×`** vs rocBLAS!) | **`5/5`** · **`0.229 ms`** scan · `3.44 ms` E2E | ✅ `4/4` HIP `.so` + `6/6` v6 · **`386.4 GB/s`** H4-Chirp |
+| **AMD RDNA 4 (RX 9000)** | `gfx1201` | **RX 9070 XT 16 GB** *(ROCm 7.14 HIP)* | **`0.156 ms`** (**`1.90×`** vs rocBLAS!) | **`5/5`** · **`0.261 ms`** scan · **`2.30 ms`** E2E | ✅ `4/4` HIP `.so` + `6/6` v6 · **`524.2 GB/s`** H4-Chirp |
+| **Hopper / Ampere DC (H100 / A100)** | `sm_90` / `sm_80` | **CUDA 13.0 Native Toolchain** | Dual SASS+PTX (`compute_90`) | Universal `100 KB` SMEM | ✅ `6/6` `.so` clean native build |
+| **AMD CDNA / Hygon DCU** | `gfx942` / `gfx928` | **Wave64 Sub-Warp Compat Ready** | Width-32 `__shfl_*` + 64 KB LDS guard | Unified `build_hip.sh` | 🔜 Data-center MI300X / 8×DCU multi-GPU cluster next |
 
 ---
 
 ## Installation & Quick Start
 
-Requirements: Linux / WSL2, NVIDIA GPU (`sm_80` / `sm_86` / `sm_89` / `sm_90` / `sm_120`), CUDA Toolkit (`nvcc`), PyTorch ≥ 2.4, Triton ≥ 3.0, vLLM ≥ 0.30.
+Requirements: Linux / WSL2, **NVIDIA GPU** (`sm_80` / `sm_86` / `sm_89` / `sm_90` / `sm_120`, CUDA 12.x/13.x) **or AMD Radeon GPU** (`gfx1100` RDNA 3 / `gfx1201` RDNA 4, ROCm ≥ 6.4 / 7.x HIP), PyTorch ≥ 2.4, Triton ≥ 3.0, vLLM ≥ 0.30.
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
 cd WarpBit
 
 pip install --no-build-isolation -e .
-warpbit build      # Compiles H4, 256S Dual-Pipe, and 1024S F2-FastReg-v3 kernels
-warpbit doctor     # Verifies GPU, CUDA libraries, and vLLM integration
-warpbit v6-verify  # Runs v0.6 native self-test suite
+warpbit build      # Auto-detects NVIDIA CUDA (build.sh) or AMD ROCm/HIP (build_hip.sh)!
+warpbit doctor     # Verifies GPU, CUDA/HIP libraries, and vLLM integration
+warpbit v6-verify  # Runs v0.6 native self-test suite (6/6 PASS on RTX 30/40/50 & AMD RDNA 3/4)
 ```
 
 ```bash
