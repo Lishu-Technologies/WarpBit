@@ -9,6 +9,7 @@
 *Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit)** at **`40.0 tok/s` B=1 & `58.87 tok/s` Lossless Native MTP** in **`6.92 GiB`** — **simultaneously with `920K` GPU-resident / `1M–10M+` Infinite Context (`WarpInf-F2`) in `9.50 GiB` peak VRAM** — **Qwen3.8-27B (256S Dual-Pipe)** at **`22.42 tok/s`** (`8.13` WT2 PPL, `100%` Code), **Qwen3.5-9B-H4** up to **`415.67 tok/s`** (`1.39M` GPU-resident KV!), **HunyuanVideo-13B** at **`15.31 s/step`** (`7.11 GiB` peak), **LTX-2 19B Audio+Video** at **`4.30 s/pass`** (`6.86 GiB` peak), and **Qwen-Image-2512 (20B)** at **`4.45 s/pass`** (`7.00 GiB` peak — 8 GB GPU zero-offload!) — all on a **single 12 GB RTX 3060**.*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
+[![Enterprise Demo](https://img.shields.io/badge/Enterprise_Demo-Living_OS_Showcase-00C896.svg)](https://github.lishudijun.com/demo/#warpbit)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![CUDA](https://img.shields.io/badge/CUDA-12.x_%2F_13.x-76B900.svg)](#installation)
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
