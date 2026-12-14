@@ -499,9 +499,9 @@ torch::Tensor f2_decode(torch::Tensor packed, torch::Tensor init_state, torch::T
     auto out = torch::empty({G, 128}, torch::TensorOptions().dtype(torch::kFloat32).device(packed.device()));
     int blocks = (G + 255) / 256;
     cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
-    if (bits == 2) f2_decode_bitpacked_kernel<2><<<blocks, 256, 0, stream>>>((const uint32_t*)packed.data_ptr<int32_t>(), init_state.data_ptr<int16_t>(), (const half*)scales.data_ptr<at::Half>(), out.data_ptr<float>(), G);
-    else if (bits == 3) f2_decode_bitpacked_kernel<3><<<blocks, 256, 0, stream>>>((const uint32_t*)packed.data_ptr<int32_t>(), init_state.data_ptr<int16_t>(), (const half*)scales.data_ptr<at::Half>(), out.data_ptr<float>(), G);
-    else f2_decode_bitpacked_kernel<4><<<blocks, 256, 0, stream>>>((const uint32_t*)packed.data_ptr<int32_t>(), init_state.data_ptr<int16_t>(), (const half*)scales.data_ptr<at::Half>(), out.data_ptr<float>(), G);
+    if (bits == 2) { f2_decode_bitpacked_kernel<2><<<blocks, 256, 0, stream>>>((const uint32_t*)packed.data_ptr<int32_t>(), init_state.data_ptr<int16_t>(), (const half*)scales.data_ptr<at::Half>(), out.data_ptr<float>(), G); }
+    else if (bits == 3) { f2_decode_bitpacked_kernel<3><<<blocks, 256, 0, stream>>>((const uint32_t*)packed.data_ptr<int32_t>(), init_state.data_ptr<int16_t>(), (const half*)scales.data_ptr<at::Half>(), out.data_ptr<float>(), G); }
+    else { f2_decode_bitpacked_kernel<4><<<blocks, 256, 0, stream>>>((const uint32_t*)packed.data_ptr<int32_t>(), init_state.data_ptr<int16_t>(), (const half*)scales.data_ptr<at::Half>(), out.data_ptr<float>(), G); }
     return out;
 }
 
@@ -524,13 +524,13 @@ torch::Tensor fused_gemv(
     float* y_ptr          = y.data_ptr<float>();
 
     if (!use_murmur_bench) {
-        if (bits == 2) fused_0lut_gemv_kernel<2, false><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups);
-        else if (bits == 3) fused_0lut_gemv_kernel<3, false><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups);
-        else fused_0lut_gemv_kernel<4, false><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups);
+        if (bits == 2) { fused_0lut_gemv_kernel<2, false><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups); }
+        else if (bits == 3) { fused_0lut_gemv_kernel<3, false><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups); }
+        else { fused_0lut_gemv_kernel<4, false><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups); }
     } else {
-        if (bits == 2) fused_0lut_gemv_kernel<2, true><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups);
-        else if (bits == 3) fused_0lut_gemv_kernel<3, true><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups);
-        else fused_0lut_gemv_kernel<4, true><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups);
+        if (bits == 2) { fused_0lut_gemv_kernel<2, true><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups); }
+        else if (bits == 3) { fused_0lut_gemv_kernel<3, true><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups); }
+        else { fused_0lut_gemv_kernel<4, true><<<blocks, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups); }
     }
     return y;
 }
@@ -689,13 +689,13 @@ torch::Tensor fused_gemv_v2(
     float* y_ptr          = y.data_ptr<float>();
 
     if (!use_murmur_bench) {
-        if (bits == 2) fused_0lut_gemv_v2_coalesced_kernel<2, false><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k);
-        else if (bits == 3) fused_0lut_gemv_v2_coalesced_kernel<3, false><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k);
-        else fused_0lut_gemv_v2_coalesced_kernel<4, false><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k);
+        if (bits == 2) { fused_0lut_gemv_v2_coalesced_kernel<2, false><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k); }
+        else if (bits == 3) { fused_0lut_gemv_v2_coalesced_kernel<3, false><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k); }
+        else { fused_0lut_gemv_v2_coalesced_kernel<4, false><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k); }
     } else {
-        if (bits == 2) fused_0lut_gemv_v2_coalesced_kernel<2, true><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k);
-        else if (bits == 3) fused_0lut_gemv_v2_coalesced_kernel<3, true><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k);
-        else fused_0lut_gemv_v2_coalesced_kernel<4, true><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k);
+        if (bits == 2) { fused_0lut_gemv_v2_coalesced_kernel<2, true><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k); }
+        else if (bits == 3) { fused_0lut_gemv_v2_coalesced_kernel<3, true><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k); }
+        else { fused_0lut_gemv_v2_coalesced_kernel<4, true><<<grid, 128>>>(p_ptr, s0_ptr, sc_ptr, x_ptr, y_ptr, M, n_groups, split_k); }
     }
     return y;
 }
@@ -750,9 +750,9 @@ torch::Tensor build_f2_edge_cache(int bits) {
     int blocks = (total + 255) / 256;
     uint32_t* ptr = (uint32_t*)edge.data_ptr<int32_t>();
     cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
-    if (bits == 2) build_f2_edge_cache_kernel<2><<<blocks, 256, 0, stream>>>(ptr);
-    else if (bits == 3) build_f2_edge_cache_kernel<3><<<blocks, 256, 0, stream>>>(ptr);
-    else build_f2_edge_cache_kernel<4><<<blocks, 256, 0, stream>>>(ptr);
+    if (bits == 2) { build_f2_edge_cache_kernel<2><<<blocks, 256, 0, stream>>>(ptr); }
+    else if (bits == 3) { build_f2_edge_cache_kernel<3><<<blocks, 256, 0, stream>>>(ptr); }
+    else { build_f2_edge_cache_kernel<4><<<blocks, 256, 0, stream>>>(ptr); }
     return edge;
 }
 

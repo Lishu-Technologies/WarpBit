@@ -54,6 +54,7 @@ def _cuda_arch_tag_and_flags() -> tuple[str, list[str]]:
             gcn = getattr(props, "gcnArchName", "") or ""
             arch = gcn.split(":")[0]
         arch = arch or "gfx1100"
+        os.environ.setdefault("PYTORCH_ROCM_ARCH", arch)
         flags = ["-O3", "-D__HIP_PLATFORM_AMD__", f"--offload-arch={arch}"]
         return f"hip_{arch}", flags
 
