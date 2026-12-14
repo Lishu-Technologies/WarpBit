@@ -11,9 +11,7 @@
 //     compression for multi-tenant fine-tunes of the same base LLM!).
 // ==============================================================================
 #include <torch/extension.h>
-#include <cuda.h>
-#include <cuda_runtime.h>
-#include <cuda_fp16.h>
+#include "warpbit_compat.h"
 #include <stdint.h>
 
 // Joint 2-Key 1024-state SMEM Viterbi Encoder for arbitrary BITS in {2, 3, 4, 5}

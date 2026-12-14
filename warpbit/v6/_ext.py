@@ -40,8 +40,23 @@ def _nvcc_version_tuple() -> tuple[int, int]:
     return (12, 8)
 
 
+def _is_hip() -> bool:
+    import torch
+    return getattr(torch.version, "hip", None) is not None
+
+
 def _cuda_arch_tag_and_flags() -> tuple[str, list[str]]:
     import torch
+    if _is_hip():
+        arch = os.environ.get("ROCM_ARCH", "").strip() or os.environ.get("HIP_ARCH", "").strip()
+        if not arch and torch.cuda.is_available():
+            props = torch.cuda.get_device_properties(0)
+            gcn = getattr(props, "gcnArchName", "") or ""
+            arch = gcn.split(":")[0]
+        arch = arch or "gfx1100"
+        flags = ["-O3", "-D__HIP_PLATFORM_AMD__", f"--offload-arch={arch}"]
+        return f"hip_{arch}", flags
+
     if os.environ.get("CUDA_ARCH"):
         arch = os.environ["CUDA_ARCH"].strip()
     elif torch.cuda.is_available():

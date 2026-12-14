@@ -8,8 +8,7 @@
 //   - Dual-Pipeline Heterogeneous B=1 GEMV (SMEM LSU 62.5% || INT32 Register ALU 37.5%)
 //   - 4-Thread-Per-Group Parallelism via 1-cycle shift + __shfl_up_sync (16 steps instead of 64!)
 // =============================================================================
-#include <cuda_runtime.h>
-#include <cuda_fp16.h>
+#include "warpbit_compat.h"
 #include <stdint.h>
 
 typedef unsigned short u16;
@@ -28,10 +27,8 @@ __device__ __forceinline__ u32 keyed_ih_f16x2(u32 w, u32 k0, u32 k1, u32 k2, u32
     h ^= (h >> 15);
     u32 p = (h & 0x0F0F0F0Fu) + ((h >> 4) & 0x0F0F0F0Fu);
     u32 s = p + (p >> 8);
-    u32 f;
-    asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(f) : "r"(s), "r"(0x003F003Fu), "r"(0x64006400u));
-    asm("add.rn.f16x2 %0, %1, %2;" : "=r"(f) : "r"(f), "r"(0xE41EE41Eu));
-    return f;
+    u32 f = wb_lop3_ea(s, 0x003F003Fu, 0x64006400u);
+    return wb_f16x2_add(f, 0xE41EE41Eu);
 }
 
 __device__ __forceinline__ void keyed_ih_raw(u32 w, u32 k0, u32 k1, u32 k2, u32 k3, float& z0, float& z1) {
@@ -43,9 +40,9 @@ __device__ __forceinline__ void keyed_ih_raw(u32 w, u32 k0, u32 k1, u32 k2, u32 
     z1 = (float)((int)((s >> 16) & 63u) - 30);
 }
 
-__device__ __forceinline__ float dp_f32(u16 v) { float x; asm("cvt.f32.f16 %0, %1;" : "=f"(x) : "h"(v)); return x; }
-__device__ __forceinline__ u16 dp_f16(float v) { u16 x; asm("cvt.rn.f16.f32 %0, %1;" : "=h"(x) : "f"(v)); return x; }
-__device__ __forceinline__ u32 dp_hfma2(u32 a, u32 b, u32 c) { u32 d; asm("fma.rn.f16x2 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c)); return d; }
+__device__ __forceinline__ float dp_f32(u16 v) { return wb_f16_to_f32(v); }
+__device__ __forceinline__ u16 dp_f16(float v) { return wb_f32_to_f16(v); }
+__device__ __forceinline__ u32 dp_hfma2(u32 a, u32 b, u32 c) { return wb_f16x2_fma(a, b, c); }
 __device__ __forceinline__ float dp_h2_sum(u32 h2) { __half2 v = *reinterpret_cast<const __half2*>(&h2); float2 f = __half22float2(v); return f.x + f.y; }
 
 // =============================================================================
@@ -206,19 +203,19 @@ f2_256s_2b_dualpipe_kernel(
 
         for (int pg = start; pg < end; ++pg) {
             const size_t blk = (size_t)rt * pgroups + pg;
-            const uint4 a0 = __ldg(q_u4 + (blk * 2 + 0) * 32 + lane);
-            const uint4 a1 = __ldg(q_u4 + (blk * 2 + 1) * 32 + lane);
-            const u32 sc0_pair = __ldg(s0_p + pg);
-            const u32 sc1_pair = __ldg(s1_p + pg);
+            const uint4 a0 = WB_LDG(q_u4 + (blk * 2 + 0) * 32 + lane);
+            const uint4 a1 = WB_LDG(q_u4 + (blk * 2 + 1) * 32 + lane);
+            const u32 sc0_pair = WB_LDG(s0_p + pg);
+            const u32 sc1_pair = WB_LDG(s1_p + pg);
 
             #define DO_2B_GRP(LO0, HI0, LO1, HI1, XOFF, SC0, SC1) do { \
-                const uint4 xv0 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 0)); \
-                const uint4 xv1 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 4)); \
-                const uint4 xv2 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 8)); \
-                const uint4 xv3 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 12)); \
+                const uint4 xv0 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 0)); \
+                const uint4 xv1 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 4)); \
+                const uint4 xv2 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 8)); \
+                const uint4 xv3 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 12)); \
                 /* Last 2 nibbles of thread t-1 = state8 = ((hi >> 24) & 15) << 4 | (hi >> 28) = hi >> 24! */ \
-                const u32 sh0 = __shfl_up_sync(0xffffffffu, (((HI0) >> 24) & 0xFu) << 4 | ((HI0) >> 28), 1); \
-                const u32 sh1 = __shfl_up_sync(0xffffffffu, (((HI1) >> 24) & 0xFu) << 4 | ((HI1) >> 28), 1); \
+                const u32 sh0 = WB_SHFL_UP_32((((HI0) >> 24) & 0xFu) << 4 | ((HI0) >> 28), 1); \
+                const u32 sh1 = WB_SHFL_UP_32((((HI1) >> 24) & 0xFu) << 4 | ((HI1) >> 28), 1); \
                 u32 w0 = (t == 0) ? 0u : sh0, w1 = (t == 0) ? 0u : sh1; \
                 u32 acc0 = 0u, acc1 = 0u; \
                 DP2B_STEP_DUAL(acc0, w0, (LO0)       , acc1, w1, (LO1)       , xv0.x, smem_lut, k0, k1, k2, k3); \
@@ -253,10 +250,10 @@ f2_256s_2b_dualpipe_kernel(
             DO_2B_GRP(a0.z, a0.w, a1.z, a1.w, (((pg * 2 + 1) << 7) + (t << 5)) >> 1, (u16)(sc0_pair >> 16),      (u16)(sc1_pair >> 16));
             #undef DO_2B_GRP
         }
-        tot0 += __shfl_xor_sync(0xffffffffu, tot0, 1);
-        tot0 += __shfl_xor_sync(0xffffffffu, tot0, 2);
-        tot1 += __shfl_xor_sync(0xffffffffu, tot1, 1);
-        tot1 += __shfl_xor_sync(0xffffffffu, tot1, 2);
+        tot0 += WB_SHFL_XOR_32(tot0, 1);
+        tot0 += WB_SHFL_XOR_32(tot0, 2);
+        tot1 += WB_SHFL_XOR_32(tot1, 1);
+        tot1 += WB_SHFL_XOR_32(tot1, 2);
         if (t == 0) {
             if (split == 1) { y_fp16[r0] = dp_f16(tot0); y_fp16[r1] = dp_f16(tot1); }
             else { tmp[(size_t)part * rows + r0] = tot0; tmp[(size_t)part * rows + r1] = tot1; }
@@ -285,7 +282,7 @@ __global__ void decode_256s_2b_rows_fp16_kernel(
         for (int gi = 0; gi < 2; ++gi) {
             const u32 lo = (gi == 0) ? a.x : a.z;
             const u32 hi = (gi == 0) ? a.y : a.w;
-            const u32 sh = __shfl_up_sync(0xffffffffu, (((hi >> 24) & 0xFu) << 4) | (hi >> 28), 1);
+            const u32 sh = WB_SHFL_UP_32((((hi >> 24) & 0xFu) << 4) | (hi >> 28), 1);
             u32 w = (t == 0) ? 0u : sh;
             const u16 sf = scales[(size_t)r_global * groups + pg * 2 + gi];
             const u32 sc2 = (u32)sf | ((u32)sf << 16);
@@ -294,13 +291,13 @@ __global__ void decode_256s_2b_rows_fp16_kernel(
             for (int i = 0; i < 8; ++i) {
                 w = step_w12(w, lo >> (4 * i));
                 u32 p2 = keyed_ih_f16x2(w, k0, k1, k2, k3);
-                asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[i]) : "r"(p2), "r"(sc2));
+                dst[i] = wb_f16x2_mul(p2, sc2);
             }
             #pragma unroll
             for (int i = 0; i < 8; ++i) {
                 w = step_w12(w, hi >> (4 * i));
                 u32 p2 = keyed_ih_f16x2(w, k0, k1, k2, k3);
-                asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[i + 8]) : "r"(p2), "r"(sc2));
+                dst[i + 8] = wb_f16x2_mul(p2, sc2);
             }
         }
     }
@@ -309,8 +306,8 @@ __global__ void decode_256s_2b_rows_fp16_kernel(
 // =============================================================================
 // PART B: 2.50-BIT (13-BIT DE BRUIJN, 8192 EDGES = 32 KB SMEM!) KEYED DUAL-PIPE
 // =============================================================================
-__device__ __forceinline__ u32 bfe5(u32 v, u32 pos) { u32 r; asm("bfe.u32 %0, %1, %2, 5;" : "=r"(r) : "r"(v), "r"(pos)); return r; }
-__device__ __forceinline__ u32 step_w13(u32 w, u32 sym) { u32 r, ws = w << 5; asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(r) : "r"(ws), "r"(0x1FE0u), "r"(sym)); return r; }
+__device__ __forceinline__ u32 bfe5(u32 v, u32 pos) { return wb_bfe5(v, pos); }
+__device__ __forceinline__ u32 step_w13(u32 w, u32 sym) { return wb_lop3_ea(w << 5, 0x1FE0u, sym); }
 __device__ __forceinline__ u32 tail8_hi16(u32 hi16) { return (((hi16 >> 6) & 7u) << 5) | ((hi16 >> 11) & 31u); }
 
 #define DP25_STEP_DUAL(ACC0, W0, SYM0, ACC1, W1, SYM1, XV, LUT, K0, K1, K2, K3) do { \
@@ -462,7 +459,7 @@ __global__ void decode_256s_2p5_rows_fp16_kernel(
             const u32 lo  = (gi == 0) ? a.x : ((a.z >> 16) | (a.w << 16));
             const u32 mid = (gi == 0) ? a.y : ((a.w >> 16) | (b << 16));
             const u32 hi  = (gi == 0) ? (a.z & 0xFFFFu) : (b >> 16);
-            const u32 sh = __shfl_up_sync(0xffffffffu, tail8_hi16(hi), 1);
+            const u32 sh = WB_SHFL_UP_32(tail8_hi16(hi), 1);
             u32 w = (t == 0) ? 0u : sh;
             const u16 sf = scales[(size_t)r_global * groups + pg * 2 + gi];
             const u32 sc2 = (u32)sf | ((u32)sf << 16);
@@ -481,7 +478,7 @@ __global__ void decode_256s_2p5_rows_fp16_kernel(
             for (int i = 0; i < 16; ++i) {
                 w = step_w13(w, syms[i]);
                 u32 p2 = keyed_ih_f16x2(w, k0, k1, k2, k3);
-                asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[i]) : "r"(p2), "r"(sc2));
+                dst[i] = wb_f16x2_mul(p2, sc2);
             }
         }
     }
@@ -520,17 +517,17 @@ f2_256s_2p5_dualpipe_kernel(
         for (int pg = start; pg < end; ++pg) {
             const size_t blk = (size_t)rt * pgroups + pg;
             const size_t i0 = (blk * 2 + 0) * 32 + lane, i1 = (blk * 2 + 1) * 32 + lane;
-            const uint4 a0 = __ldg(q_u4 + i0); const u32 b0 = __ldg(q_u1 + i0);
-            const uint4 a1 = __ldg(q_u4 + i1); const u32 b1 = __ldg(q_u1 + i1);
-            const u32 sc0_pair = __ldg(s0_p + pg), sc1_pair = __ldg(s1_p + pg);
+            const uint4 a0 = WB_LDG(q_u4 + i0); const u32 b0 = WB_LDG(q_u1 + i0);
+            const uint4 a1 = WB_LDG(q_u4 + i1); const u32 b1 = WB_LDG(q_u1 + i1);
+            const u32 sc0_pair = WB_LDG(s0_p + pg), sc1_pair = WB_LDG(s1_p + pg);
 
             #define DO_25_GRP(LO0, MID0, HI0, LO1, MID1, HI1, XOFF, SC0, SC1) do { \
-                const uint4 xv0 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 0)); \
-                const uint4 xv1 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 4)); \
-                const uint4 xv2 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 8)); \
-                const uint4 xv3 = __ldg(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 12)); \
-                const u32 sh0 = __shfl_up_sync(0xffffffffu, tail8_hi16(HI0), 1); \
-                const u32 sh1 = __shfl_up_sync(0xffffffffu, tail8_hi16(HI1), 1); \
+                const uint4 xv0 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 0)); \
+                const uint4 xv1 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 4)); \
+                const uint4 xv2 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 8)); \
+                const uint4 xv3 = WB_LDG(reinterpret_cast<const uint4*>(x_fp16x2 + (XOFF) + 12)); \
+                const u32 sh0 = WB_SHFL_UP_32(tail8_hi16(HI0), 1); \
+                const u32 sh1 = WB_SHFL_UP_32(tail8_hi16(HI1), 1); \
                 u32 w0 = (t == 0) ? 0u : sh0, w1 = (t == 0) ? 0u : sh1; \
                 u32 acc0 = 0u, acc1 = 0u; \
                 u32 m3_0 = (MID0) >> 3, m3_1 = (MID1) >> 3; \
@@ -574,10 +571,10 @@ f2_256s_2p5_dualpipe_kernel(
                       (((pg * 2 + 1) << 7) + (t << 5)) >> 1, (u16)(sc0_pair >> 16), (u16)(sc1_pair >> 16));
             #undef DO_25_GRP
         }
-        tot0 += __shfl_xor_sync(0xffffffffu, tot0, 1);
-        tot0 += __shfl_xor_sync(0xffffffffu, tot0, 2);
-        tot1 += __shfl_xor_sync(0xffffffffu, tot1, 1);
-        tot1 += __shfl_xor_sync(0xffffffffu, tot1, 2);
+        tot0 += WB_SHFL_XOR_32(tot0, 1);
+        tot0 += WB_SHFL_XOR_32(tot0, 2);
+        tot1 += WB_SHFL_XOR_32(tot1, 1);
+        tot1 += WB_SHFL_XOR_32(tot1, 2);
         if (t == 0) {
             if (split == 1) { y_fp16[r0] = dp_f16(tot0); y_fp16[r1] = dp_f16(tot1); }
             else { tmp[(size_t)part * rows + r0] = tot0; tmp[(size_t)part * rows + r1] = tot1; }
@@ -597,38 +594,38 @@ static int g_dp_sms = 0;
 static void ensure_dp_init() {
     if (g_dp_sms > 0) return;
     int dev = 0;
-    cudaGetDevice(&dev);
-    cudaDeviceGetAttribute(&g_dp_sms, cudaDevAttrMultiProcessorCount, dev);
+    WB_GET_DEVICE(&dev);
+    WB_GET_MP_COUNT(&g_dp_sms, dev);
     if (g_dp_sms <= 0) g_dp_sms = 28;
-    cudaFuncSetAttribute(f2_256s_2b_dualpipe_kernel<16, 2, 62>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
-    cudaFuncSetAttribute(f2_256s_2b_dualpipe_kernel<16, 2, 75>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
-    cudaFuncSetAttribute(f2_256s_2p5_dualpipe_kernel<16, 2, 62>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
-    cudaFuncSetAttribute(f2_256s_2p5_dualpipe_kernel<16, 2, 75>, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
+    WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2b_dualpipe_kernel<16, 2, 62>), 100);
+    WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2b_dualpipe_kernel<16, 2, 75>), 100);
+    WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2p5_dualpipe_kernel<16, 2, 62>), 100);
+    WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2p5_dualpipe_kernel<16, 2, 75>), 100);
 }
 
 extern "C" {
 
 void f2_256s_set_vault_keys(u32 k0, u32 k1, u32 k2, u32 k3) {
     u32 k0_odd = k0 | 1u;
-    cudaMemcpyToSymbol(d_256s_k0, &k0_odd, sizeof(u32));
-    cudaMemcpyToSymbol(d_256s_k1, &k1, sizeof(u32));
-    cudaMemcpyToSymbol(d_256s_k2, &k2, sizeof(u32));
-    cudaMemcpyToSymbol(d_256s_k3, &k3, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_256s_k0, &k0_odd, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_256s_k1, &k1, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_256s_k2, &k2, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_256s_k3, &k3, sizeof(u32));
 }
 
 void launch_viterbi_256s_2b(const float* w_scaled, float* w_hat_raw, u8* syms_out, int n_blocks, void* stream) {
     if (n_blocks <= 0) return;
-    viterbi256_2b_keyed_kernel<<<n_blocks, 256, 0, (cudaStream_t)stream>>>(w_scaled, w_hat_raw, syms_out, n_blocks);
+    viterbi256_2b_keyed_kernel<<<n_blocks, 256, 0, (wb_stream_t)stream>>>(w_scaled, w_hat_raw, syms_out, n_blocks);
 }
 
 void launch_pack_256s_2b(const u8* syms, uint4* q_u4, int rows, int k, void* stream) {
     const int total = (rows >> 4) * (k >> 8) * 32;
-    pack_256s_2b_tiled_kernel<<<(total + 255) / 256, 256, 0, (cudaStream_t)stream>>>(syms, q_u4, rows, k);
+    pack_256s_2b_tiled_kernel<<<(total + 255) / 256, 256, 0, (wb_stream_t)stream>>>(syms, q_u4, rows, k);
 }
 
 void launch_decode_256s_2b_rows(const uint4* q_u4, const u16* s, u32* out_fp16x2, int r_start, int r_count, int k, void* stream) {
     const int total = (r_count >> 4) * (k >> 8) * 32;
-    decode_256s_2b_rows_fp16_kernel<<<(total + 255) / 256, 256, 0, (cudaStream_t)stream>>>(q_u4, s, out_fp16x2, r_start, r_count, k);
+    decode_256s_2b_rows_fp16_kernel<<<(total + 255) / 256, 256, 0, (wb_stream_t)stream>>>(q_u4, s, out_fp16x2, r_start, r_count, k);
 }
 
 void launch_f2_256s_2b_b1(
@@ -636,7 +633,7 @@ void launch_f2_256s_2b_b1(
     int rows, int k, int split_override, int ratio, void* stream_ptr
 ) {
     ensure_dp_init();
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const u32* x32 = reinterpret_cast<const u32*>(x);
     const int pgroups = k >> 8;
     int sp = split_override;
@@ -659,17 +656,17 @@ void launch_f2_256s_2b_b1(
 
 void launch_viterbi_256s_2p5(const float* w_scaled, float* w_hat_raw, u8* syms_out, int n_blocks, void* stream) {
     if (n_blocks <= 0) return;
-    viterbi256_2p5_keyed_kernel<<<n_blocks, 256, 0, (cudaStream_t)stream>>>(w_scaled, w_hat_raw, syms_out, n_blocks);
+    viterbi256_2p5_keyed_kernel<<<n_blocks, 256, 0, (wb_stream_t)stream>>>(w_scaled, w_hat_raw, syms_out, n_blocks);
 }
 
 void launch_pack_256s_2p5(const u8* syms, uint4* q_u4, u32* q_u1, int rows, int k, void* stream) {
     const int total = (rows >> 4) * (k >> 8) * 32;
-    pack_256s_2p5_tiled_kernel<<<(total + 255) / 256, 256, 0, (cudaStream_t)stream>>>(syms, q_u4, q_u1, rows, k);
+    pack_256s_2p5_tiled_kernel<<<(total + 255) / 256, 256, 0, (wb_stream_t)stream>>>(syms, q_u4, q_u1, rows, k);
 }
 
 void launch_decode_256s_2p5_rows(const uint4* q_u4, const u32* q_u1, const u16* s, u32* out_fp16x2, int r_start, int r_count, int k, void* stream) {
     const int total = (r_count >> 4) * (k >> 8) * 32;
-    decode_256s_2p5_rows_fp16_kernel<<<(total + 255) / 256, 256, 0, (cudaStream_t)stream>>>(q_u4, q_u1, s, out_fp16x2, r_start, r_count, k);
+    decode_256s_2p5_rows_fp16_kernel<<<(total + 255) / 256, 256, 0, (wb_stream_t)stream>>>(q_u4, q_u1, s, out_fp16x2, r_start, r_count, k);
 }
 
 void launch_f2_256s_2p5_b1(
@@ -677,7 +674,7 @@ void launch_f2_256s_2p5_b1(
     int rows, int k, int split_override, int ratio, void* stream_ptr
 ) {
     ensure_dp_init();
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const u32* x32 = reinterpret_cast<const u32*>(x);
     const int pgroups = k >> 8;
     int sp = split_override;

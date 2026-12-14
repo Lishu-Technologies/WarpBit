@@ -1,4 +1,4 @@
-#include <cuda_runtime.h>
+#include "warpbit_compat.h"
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -22,17 +22,17 @@ extern "C" {
 
 void* zc_alloc_and_copy_mapped(const void* src_host, size_t n_bytes) {
     void* pinned_host = nullptr;
-    cudaError_t e1 = cudaHostAlloc(&pinned_host, n_bytes, cudaHostAllocMapped);
-    if (e1 != cudaSuccess) {
-        fprintf(stderr, "[zc_embed] cudaHostAlloc failed: %s\n", cudaGetErrorString(e1));
+    wb_error_t e1 = WB_HOST_ALLOC_MAPPED(&pinned_host, n_bytes);
+    if (e1 != WB_SUCCESS) {
+        fprintf(stderr, "[zc_embed] host mapped alloc failed: %s\n", WB_GET_ERROR_STRING(e1));
         return nullptr;
     }
     memcpy(pinned_host, src_host, n_bytes);
     void* dev_ptr = nullptr;
-    cudaError_t e2 = cudaHostGetDevicePointer(&dev_ptr, pinned_host, 0);
-    if (e2 != cudaSuccess) {
-        fprintf(stderr, "[zc_embed] cudaHostGetDevicePointer failed: %s\n", cudaGetErrorString(e2));
-        cudaFreeHost(pinned_host);
+    wb_error_t e2 = WB_HOST_GET_DEVPTR(&dev_ptr, pinned_host);
+    if (e2 != WB_SUCCESS) {
+        fprintf(stderr, "[zc_embed] host get devptr failed: %s\n", WB_GET_ERROR_STRING(e2));
+        WB_HOST_FREE(pinned_host);
         return nullptr;
     }
     return dev_ptr;
@@ -43,7 +43,7 @@ void launch_zc_embed_fp16(
     int n_tok, int k, int vocab_size, void* stream_ptr
 ) {
     if (n_tok <= 0) return;
-    zc_embed_fp16_kernel<<<n_tok, 256, 0, (cudaStream_t)stream_ptr>>>(
+    zc_embed_fp16_kernel<<<n_tok, 256, 0, (wb_stream_t)stream_ptr>>>(
         reinterpret_cast<const uint4*>(host_emb_devptr), ids,
         reinterpret_cast<uint4*>(out_fp16), n_tok, k >> 3, vocab_size
     );

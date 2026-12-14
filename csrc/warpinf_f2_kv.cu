@@ -12,8 +12,7 @@
 //          -> Scans 1,000,000 tokens (15,625 pages) in < 0.25 ms on RTX 3060 with 100% NIAH recall!
 //       4. Zero-Materialization Register-Fused Online-Softmax Decode Attention (supports D=128, 256)
 // =============================================================================
-#include <cuda_runtime.h>
-#include <cuda_fp16.h>
+#include "warpbit_compat.h"
 #include <stdint.h>
 #include <math.h>
 
@@ -26,17 +25,9 @@ __constant__ u32 d_inf_k1;
 __constant__ u32 d_inf_k2;
 __constant__ u32 d_inf_k3;
 
-__device__ __forceinline__ float inf_f32(u16 v) {
-    float x;
-    asm("cvt.f32.f16 %0, %1;" : "=f"(x) : "h"(v));
-    return x;
-}
+__device__ __forceinline__ float inf_f32(u16 v) { return wb_f16_to_f32(v); }
 
-__device__ __forceinline__ u16 inf_f16(float v) {
-    u16 x;
-    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(x) : "f"(v));
-    return x;
-}
+__device__ __forceinline__ u16 inf_f16(float v) { return wb_f32_to_f16(v); }
 
 // Exact bit-identical Mod-01 F2-Chirp 128-point involutory orthogonal transform (R^T = R, R^2 = I)
 __device__ __forceinline__ float inf_f2_chirp_sign128(int idx) {
@@ -55,10 +46,10 @@ __device__ __forceinline__ void inf_fwht128_inreg(float& v0, float& v1, float& v
 #pragma unroll
     for (int mask = 1; mask <= 16; mask <<= 1) {
         const float sgn = (lane & mask) ? -1.0f : 1.0f;
-        float o0 = __shfl_xor_sync(0xffffffffu, v0, mask);
-        float o1 = __shfl_xor_sync(0xffffffffu, v1, mask);
-        float o2 = __shfl_xor_sync(0xffffffffu, v2, mask);
-        float o3 = __shfl_xor_sync(0xffffffffu, v3, mask);
+        float o0 = WB_SHFL_XOR_32(v0, mask);
+        float o1 = WB_SHFL_XOR_32(v1, mask);
+        float o2 = WB_SHFL_XOR_32(v2, mask);
+        float o3 = WB_SHFL_XOR_32(v3, mask);
         v0 = o0 + sgn * v0;
         v1 = o1 + sgn * v1;
         v2 = o2 + sgn * v2;
@@ -94,7 +85,7 @@ __device__ __forceinline__ u32 inf_vault_mask(u32 page_id, u32 h_kv, u32 tok, u3
 __device__ __forceinline__ float warp_reduce_min(float v) {
 #pragma unroll
     for (int off = 16; off > 0; off >>= 1) {
-        v = fminf(v, __shfl_xor_sync(0xffffffffu, v, off));
+        v = fminf(v, WB_SHFL_XOR_32(v, off));
     }
     return v;
 }
@@ -102,7 +93,7 @@ __device__ __forceinline__ float warp_reduce_min(float v) {
 __device__ __forceinline__ float warp_reduce_max(float v) {
 #pragma unroll
     for (int off = 16; off > 0; off >>= 1) {
-        v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, off));
+        v = fmaxf(v, WB_SHFL_XOR_32(v, off));
     }
     return v;
 }
@@ -110,7 +101,7 @@ __device__ __forceinline__ float warp_reduce_max(float v) {
 __device__ __forceinline__ float warp_reduce_sum(float v) {
 #pragma unroll
     for (int off = 16; off > 0; off >>= 1) {
-        v += __shfl_xor_sync(0xffffffffu, v, off);
+        v += WB_SHFL_XOR_32(v, off);
     }
     return v;
 }
@@ -215,9 +206,9 @@ __global__ void warpinf_compress_kv_kernel(
     if (bits_mode == 2) {
         // Each lane holds 4 x 2-bit = 8 bits; 4 lanes combine into one u32 -> 8 u32s / warp!
         u32 byte8 = (u32)(q0 | (q1 << 2) | (q2 << 4) | (q3 << 6));
-        u32 b1 = __shfl_down_sync(0xffffffffu, byte8, 1);
-        u32 b2 = __shfl_down_sync(0xffffffffu, byte8, 2);
-        u32 b3 = __shfl_down_sync(0xffffffffu, byte8, 3);
+        u32 b1 = WB_SHFL_DOWN_32(byte8, 1);
+        u32 b2 = WB_SHFL_DOWN_32(byte8, 2);
+        u32 b3 = WB_SHFL_DOWN_32(byte8, 3);
         if ((lane & 3) == 0) {
             u32 word = byte8 | (b1 << 8) | (b2 << 16) | (b3 << 24);
             u32 word_idx = (u32)(lane >> 2);
@@ -227,7 +218,7 @@ __global__ void warpinf_compress_kv_kernel(
     } else {
         // 4-bit mode: each lane holds 4 x 4-bit = 16 bits; 2 lanes combine into one u32 -> 16 u32s / warp!
         u32 half16 = (u32)(q0 | (q1 << 4) | (q2 << 8) | (q3 << 12));
-        u32 h1 = __shfl_down_sync(0xffffffffu, half16, 1);
+        u32 h1 = WB_SHFL_DOWN_32(half16, 1);
         if ((lane & 1) == 0) {
             u32 word = half16 | (h1 << 16);
             u32 word_idx = (u32)(lane >> 1);
@@ -562,10 +553,10 @@ __global__ void warpinf_fused_decode_attn_kernel(
 extern "C" {
 
 void warpinf_set_vault_keys(u32 k0, u32 k1, u32 k2, u32 k3) {
-    cudaMemcpyToSymbol(d_inf_k0, &k0, sizeof(u32));
-    cudaMemcpyToSymbol(d_inf_k1, &k1, sizeof(u32));
-    cudaMemcpyToSymbol(d_inf_k2, &k2, sizeof(u32));
-    cudaMemcpyToSymbol(d_inf_k3, &k3, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_inf_k0, &k0, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_inf_k1, &k1, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_inf_k2, &k2, sizeof(u32));
+    WB_MEMCPY_TO_SYMBOL(d_inf_k3, &k3, sizeof(u32));
 }
 
 void launch_warpinf_compress_pages_fp16(
@@ -586,7 +577,7 @@ void launch_warpinf_compress_pages_fp16(
     if (total_warps <= 0) return;
     const int warps_per_blk = 4;
     const int grid = (total_warps + warps_per_blk - 1) / warps_per_blk;
-    warpinf_compress_kv_kernel<<<grid, warps_per_blk * 32, 0, (cudaStream_t)stream_ptr>>>(
+    warpinf_compress_kv_kernel<<<grid, warps_per_blk * 32, 0, (wb_stream_t)stream_ptr>>>(
         x_in, packed_out, meta_out, rot_out, n_pages, h_kv, page_size, n_blk, page_id_offset, bits_mode
     );
 }
@@ -603,7 +594,7 @@ void launch_warpinf_build_envelope_fp16(
 ) {
     const int blocks = n_pages * h_kv;
     if (blocks <= 0) return;
-    warpinf_build_envelope_kernel<<<blocks, head_dim, 0, (cudaStream_t)stream_ptr>>>(
+    warpinf_build_envelope_kernel<<<blocks, head_dim, 0, (wb_stream_t)stream_ptr>>>(
         k_rot, k_mean_out, k_rad_out, n_pages, h_kv, page_size, head_dim
     );
 }
@@ -625,7 +616,7 @@ void launch_warpinf_score_pages_fp16(
     const int gqa = h_q / h_kv;
     const size_t smem_bytes = (size_t)gqa * head_dim * sizeof(float);
     dim3 grid((n_pages + 3) / 4, h_kv);
-    warpinf_score_pages_kernel<<<grid, 128, smem_bytes, (cudaStream_t)stream_ptr>>>(
+    warpinf_score_pages_kernel<<<grid, 128, smem_bytes, (wb_stream_t)stream_ptr>>>(
         q_in, k_mean, k_rad, scores_out, h_q, h_kv, n_pages, head_dim, alpha, inv_sqrt_d
     );
 }
@@ -651,12 +642,12 @@ void launch_warpinf_fused_decode_attn_fp16(
     void* stream_ptr
 ) {
     if (head_dim == 128) {
-        warpinf_fused_decode_attn_kernel<1><<<h_q, 32, 0, (cudaStream_t)stream_ptr>>>(
+        warpinf_fused_decode_attn_kernel<1><<<h_q, 32, 0, (wb_stream_t)stream_ptr>>>(
             q_in, k_pack, k_meta, v_pack, v_meta, page_ids, k_local, v_local, o_out,
             h_q, h_kv, k_sel, page_size, l_local, bits_mode, inv_sqrt_d
         );
     } else if (head_dim == 256) {
-        warpinf_fused_decode_attn_kernel<2><<<h_q, 32, 0, (cudaStream_t)stream_ptr>>>(
+        warpinf_fused_decode_attn_kernel<2><<<h_q, 32, 0, (wb_stream_t)stream_ptr>>>(
             q_in, k_pack, k_meta, v_pack, v_meta, page_ids, k_local, v_local, o_out,
             h_q, h_kv, k_sel, page_size, l_local, bits_mode, inv_sqrt_d
         );

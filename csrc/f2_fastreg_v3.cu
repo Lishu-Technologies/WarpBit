@@ -16,17 +16,10 @@
 // ==============================================================================
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
-#include <cuda.h>
-#include <cuda_runtime.h>
-#include <cuda_fp16.h>
-#include <cuda_bf16.h>
+#include "warpbit_compat.h"
 #include <stdint.h>
 
-#ifdef __HIP_PLATFORM_AMD__
-  #define WARP_SHFL_DOWN(val, offset) __shfl_down(val, offset, 32)
-#else
-  #define WARP_SHFL_DOWN(val, offset) __shfl_down_sync(0xffffffffu, val, offset)
-#endif
+#define WARP_SHFL_DOWN(val, offset) WB_SHFL_DOWN_32(val, offset)
 
 // ==============================================================================
 // 384-BYTE CONSTANT-MEMORY NATIVE64 CRYPTOGRAPHIC VAULT STATE
@@ -433,10 +426,10 @@ void upload_vault_key_state(
     const int64_t* cp_ptr = cp.data_ptr<int64_t>();
     for (int i = 0; i < 64; ++i) c_u32[i] = (uint32_t)(cp_ptr[i] & 0xFFFFFFFFLL);
 
-    cudaMemcpyToSymbol(d_P_ord, po.data_ptr<uint8_t>(), 64);
-    cudaMemcpyToSymbol(d_P_pos, pp.data_ptr<uint8_t>(), 64);
-    cudaMemcpyToSymbol(d_C_PHI, c_u32, 64 * sizeof(uint32_t));
-    cudaMemcpyToSymbol(d_digest, dg.data_ptr<uint8_t>(), 4);
+    WB_MEMCPY_TO_SYMBOL(d_P_ord, po.data_ptr<uint8_t>(), 64);
+    WB_MEMCPY_TO_SYMBOL(d_P_pos, pp.data_ptr<uint8_t>(), 64);
+    WB_MEMCPY_TO_SYMBOL(d_C_PHI, c_u32, 64 * sizeof(uint32_t));
+    WB_MEMCPY_TO_SYMBOL(d_digest, dg.data_ptr<uint8_t>(), 4);
 }
 
 std::vector<torch::Tensor> build_f2_tables(int bits) {
@@ -850,7 +843,7 @@ __global__ void fused_f2_gemv_v3_fastcache_kernel(
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
                             int u = (int)((wrd[r] >> (2 * i)) & 3u);
-                            ev[r] = __ldg(&edge_u32[(s[r] << 2) | u]);
+                            ev[r] = WB_LDG(&edge_u32[(s[r] << 2) | u]);
                         }
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
@@ -879,7 +872,7 @@ __global__ void fused_f2_gemv_v3_fastcache_kernel(
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
                             int u = (int)((wrd[r] >> (4 * i)) & 15u);
-                            ev[r] = __ldg(&edge_u32[(s[r] << 4) | u]);
+                            ev[r] = WB_LDG(&edge_u32[(s[r] << 4) | u]);
                         }
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
@@ -920,7 +913,7 @@ __global__ void fused_f2_gemv_v3_fastcache_kernel(
                             uint32_t v = (wrd[r][wi] >> off);
                             if (off > 29) v |= (wrd[r][wi + 1] << (32 - off));
                             int u = (int)(v & 7u);
-                            ev[r] = __ldg(&edge_u32[(s[r] << 3) | u]);
+                            ev[r] = WB_LDG(&edge_u32[(s[r] << 3) | u]);
                         }
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
@@ -960,11 +953,7 @@ static void launch_v3(
 ) {
     static bool carveout_set = false;
     if (!carveout_set) {
-        cudaFuncSetAttribute(
-            fused_f2_gemv_v3_fastcache_kernel<BITS, ILP_ROWS>,
-            cudaFuncAttributePreferredSharedMemoryCarveout,
-            0
-        );
+        WB_FUNC_SET_SMEM_CARVEOUT((fused_f2_gemv_v3_fastcache_kernel<BITS, ILP_ROWS>), 0);
         carveout_set = true;
     }
     int rows_per_block = 128 * ILP_ROWS;
@@ -1100,7 +1089,7 @@ __global__ void fused_f2_gemv_v4_fp16_kernel(
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
                             int u = (int)((wrd[r] >> (2 * i)) & 3u);
-                            ev[r] = __ldg(&edge_u32[(s[r] << 2) | u]);
+                            ev[r] = WB_LDG(&edge_u32[(s[r] << 2) | u]);
                         }
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
@@ -1143,7 +1132,7 @@ __global__ void fused_f2_gemv_v4_fp16_kernel(
                             val |= (nxt << (32 - sh));
                         }
                         int u = (int)(val & 7u);
-                        uint32_t ev = __ldg(&edge_u32[(s[r] << 3) | u]);
+                        uint32_t ev = WB_LDG(&edge_u32[(s[r] << 3) | u]);
                         s[r] = (int)(ev & 0x3FFu);
                         float q0 = (float)(int)(int8_t)((ev >> 16) & 0xFFu);
                         float q1 = (float)(int)(int8_t)((ev >> 24) & 0xFFu);
@@ -1164,7 +1153,7 @@ __global__ void fused_f2_gemv_v4_fp16_kernel(
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
                             int u = (int)((wrd[r] >> (4 * i)) & 15u);
-                            ev[r] = __ldg(&edge_u32[(s[r] << 4) | u]);
+                            ev[r] = WB_LDG(&edge_u32[(s[r] << 4) | u]);
                         }
                         #pragma unroll
                         for (int r = 0; r < ILP_ROWS; ++r) {
@@ -1200,7 +1189,7 @@ static void launch_v4_fp16(
 ) {
     static bool carveout_set = false;
     if (!carveout_set) {
-        cudaFuncSetAttribute(fused_f2_gemv_v4_fp16_kernel<BITS, ILP_ROWS>, cudaFuncAttributePreferredSharedMemoryCarveout, 0);
+        WB_FUNC_SET_SMEM_CARVEOUT((fused_f2_gemv_v4_fp16_kernel<BITS, ILP_ROWS>), 0);
         carveout_set = true;
     }
     int rows_per_block = 128 * ILP_ROWS;
@@ -1311,7 +1300,7 @@ __global__ void f2_decode_fast_16_kernel(
             float w0 = (float)(((int32_t)ev << 8) >> 24) * sc;
             float w1 = (float)((int32_t)ev >> 24) * sc;
             if constexpr (IS_BF16) {
-                __nv_bfloat162 h2 = __floats2bfloat162_rn(w0, w1);
+                wb_bf162 h2 = wb_f32x2_to_bf162(w0, w1);
                 dst[t] = *reinterpret_cast<uint32_t*>(&h2);
             } else {
                 __half2 h2 = __floats2half2_rn(w0, w1);
@@ -1329,7 +1318,7 @@ static void launch_decode_fast_16(
     constexpr size_t smem_bytes = (size_t)(1024 << BITS) * 4u;
     static bool attr_set = false;
     if (!attr_set) {
-        cudaFuncSetAttribute(f2_decode_fast_16_kernel<BITS, IS_BF16>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem_bytes);
+        WB_FUNC_SET_MAX_SMEM((f2_decode_fast_16_kernel<BITS, IS_BF16>), smem_bytes);
         attr_set = true;
     }
     int blocks = (G + 2047) / 2048;
@@ -1430,7 +1419,7 @@ static void launch_decode_T_rows(
     constexpr size_t smem_bytes = (size_t)(1024 << BITS) * 4u;
     static bool attr_set = false;
     if (!attr_set) {
-        cudaFuncSetAttribute(f2_decode_T_rows_fp16_kernel<BITS>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem_bytes);
+        WB_FUNC_SET_MAX_SMEM((f2_decode_T_rows_fp16_kernel<BITS>), smem_bytes);
         attr_set = true;
     }
     int total = rc * n_groups;
@@ -1539,7 +1528,7 @@ __global__ void f2_moe_gemv_v5_fp16_kernel(
         }
         #pragma unroll
         for (int off = LANES_PER_ROW >> 1; off > 0; off >>= 1) {
-            acc += __shfl_down_sync(0xffffffffu, acc, off, LANES_PER_ROW);
+            acc += WB_SHFL_DOWN_W(acc, off, LANES_PER_ROW);
         }
         if (sub_lane == 0) y_out[(size_t)k_idx * M + row] = __float2half(acc);
     }
@@ -1554,7 +1543,7 @@ static void launch_moe_v5_lanes(
     size_t smem_bytes = (size_t)(1024 << BITS) * 4u + (size_t)n_groups * 128u * 4u;
     static size_t max_set = 0;
     if (smem_bytes > max_set) {
-        cudaFuncSetAttribute(f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem_bytes);
+        WB_FUNC_SET_MAX_SMEM((f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW>), smem_bytes);
         max_set = smem_bytes;
     }
     constexpr int ROWS_PER_BLK = (256 / LANES_PER_ROW) * 2;
@@ -1808,14 +1797,17 @@ static void launch_v5_smem(
     const half* x_ptr, const uint32_t* edge_ptr, half* y16, float* y32,
     int M, int n_groups, int split_k
 ) {
+#if WARPBIT_HIP
+    if constexpr (BITS >= 4) {
+        // AMD LDS is fixed 64 KB/CU; 1024<<4 table (64 KB) + 2 KB x-tile would exceed 64 KB -> use L1/L2 v4!
+        launch_v4_fp16<BITS, ILP_ROWS>(p_ptr, s0_ptr, sc_ptr, x_ptr, edge_ptr, y16, y32, M, n_groups, split_k);
+        return;
+    }
+#endif
     constexpr size_t smem_bytes = ((size_t)(1024 << BITS) * 4u) + (4u * 128u * 4u);
     static bool attr_set = false;
     if (!attr_set) {
-        cudaFuncSetAttribute(
-            fused_f2_gemv_v5_smem_fp16_kernel<BITS, ILP_ROWS, THREADS>,
-            cudaFuncAttributeMaxDynamicSharedMemorySize,
-            (int)smem_bytes
-        );
+        WB_FUNC_SET_MAX_SMEM((fused_f2_gemv_v5_smem_fp16_kernel<BITS, ILP_ROWS, THREADS>), smem_bytes);
         attr_set = true;
     }
     int rows_per_block = THREADS * ILP_ROWS;

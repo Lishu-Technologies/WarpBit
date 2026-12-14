@@ -1,23 +1,13 @@
-#include <cuda_runtime.h>
-#include <cuda_fp16.h>
-#include <cuda_bf16.h>
+#include "warpbit_compat.h"
 #include <stdint.h>
 
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned char u8;
 
-__device__ __forceinline__ float h4_f32(u16 v) {
-    float x;
-    asm("cvt.f32.f16 %0, %1;" : "=f"(x) : "h"(v));
-    return x;
-}
+__device__ __forceinline__ float h4_f32(u16 v) { return wb_f16_to_f32(v); }
 
-__device__ __forceinline__ u16 h4_f16(float v) {
-    u16 x;
-    asm("cvt.rn.f16.f32 %0, %1;" : "=h"(x) : "f"(v));
-    return x;
-}
+__device__ __forceinline__ u16 h4_f16(float v) { return wb_f32_to_f16(v); }
 
 // Fast register-only INT4 (u in 0..15) -> signed fp16x2 (u - 8) using lop3 + sub.f16x2!
 // Layout of packed u32 q:
@@ -26,12 +16,9 @@ __device__ __forceinline__ u16 h4_f16(float v) {
 //   shift=8  -> bits [8..11]=u4,  [24..27]=u5
 //   shift=12 -> bits [12..15]=u6, [28..31]=u7
 __device__ __forceinline__ u32 dequant_pair_s0(u32 q) {
-    u32 h;
-    asm("lop3.b32 %0, %1, %2, %3, 0xEA;" : "=r"(h) : "r"(q), "r"(0x000F000Fu), "r"(0x64006400u));
-    u32 out;
+    u32 h = wb_lop3_ea(q, 0x000F000Fu, 0x64006400u);
     // Subtract 1032.0 (1024 + 8) in fp16x2: -1032.0 = 0xE408
-    asm("add.rn.f16x2 %0, %1, %2;" : "=r"(out) : "r"(h), "r"(0xE408E408u));
-    return out;
+    return wb_f16x2_add(h, 0xE408E408u);
 }
 
 __device__ __forceinline__ u32 dequant_pair_shift(u32 q, int shift) {
@@ -84,10 +71,10 @@ __global__ void h4_fwht128_fp16_kernel(
 #pragma unroll
     for (int mask = 1; mask <= 16; mask <<= 1) {
         const float sgn = (lane & mask) ? -1.0f : 1.0f;
-        float o0 = __shfl_xor_sync(0xffffffffu, v0, mask);
-        float o1 = __shfl_xor_sync(0xffffffffu, v1, mask);
-        float o2 = __shfl_xor_sync(0xffffffffu, v2, mask);
-        float o3 = __shfl_xor_sync(0xffffffffu, v3, mask);
+        float o0 = WB_SHFL_XOR_32(v0, mask);
+        float o1 = WB_SHFL_XOR_32(v1, mask);
+        float o2 = WB_SHFL_XOR_32(v2, mask);
+        float o3 = WB_SHFL_XOR_32(v3, mask);
         v0 = o0 + sgn * v0;
         v1 = o1 + sgn * v1;
         v2 = o2 + sgn * v2;
@@ -110,10 +97,10 @@ __device__ __forceinline__ void fwht128_inreg(float& v0, float& v1, float& v2, f
 #pragma unroll
     for (int mask = 1; mask <= 16; mask <<= 1) {
         const float sgn = (lane & mask) ? -1.0f : 1.0f;
-        float o0 = __shfl_xor_sync(0xffffffffu, v0, mask);
-        float o1 = __shfl_xor_sync(0xffffffffu, v1, mask);
-        float o2 = __shfl_xor_sync(0xffffffffu, v2, mask);
-        float o3 = __shfl_xor_sync(0xffffffffu, v3, mask);
+        float o0 = WB_SHFL_XOR_32(v0, mask);
+        float o1 = WB_SHFL_XOR_32(v1, mask);
+        float o2 = WB_SHFL_XOR_32(v2, mask);
+        float o3 = WB_SHFL_XOR_32(v3, mask);
         v0 = o0 + sgn * v0;
         v1 = o1 + sgn * v1;
         v2 = o2 + sgn * v2;
@@ -163,8 +150,8 @@ __global__ void h4_f2chirp128_fp16_kernel(
 }
 
 __global__ void h4_f2chirp128_bf16_kernel(
-    const __nv_bfloat16* __restrict__ x_in,
-    __nv_bfloat16* __restrict__ x_out,
+    const wb_bf16* __restrict__ x_in,
+    wb_bf16* __restrict__ x_out,
     int total_blocks
 ) {
     const int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
@@ -174,9 +161,9 @@ __global__ void h4_f2chirp128_bf16_kernel(
     const size_t base = (size_t)warp_id * 128 + i0;
 
     const uint2 raw = *reinterpret_cast<const uint2*>(x_in + base);
-    const __nv_bfloat162* p2 = reinterpret_cast<const __nv_bfloat162*>(&raw);
-    float2 f01 = __bfloat1622float2(p2[0]);
-    float2 f23 = __bfloat1622float2(p2[1]);
+    const wb_bf162* p2 = reinterpret_cast<const wb_bf162*>(&raw);
+    float2 f01 = wb_bf162_to_f32x2(p2[0]);
+    float2 f23 = wb_bf162_to_f32x2(p2[1]);
     float v0 = f01.x, v1 = f01.y, v2 = f23.x, v3 = f23.y;
 
     fwht128_inreg(v0, v1, v2, v3, lane);
@@ -188,9 +175,9 @@ __global__ void h4_f2chirp128_bf16_kernel(
 
     constexpr float INV_128 = 0.0078125f;
     uint2 out;
-    __nv_bfloat162* o2 = reinterpret_cast<__nv_bfloat162*>(&out);
-    o2[0] = __floats2bfloat162_rn(v0 * INV_128, v1 * INV_128);
-    o2[1] = __floats2bfloat162_rn(v2 * INV_128, v3 * INV_128);
+    wb_bf162* o2 = reinterpret_cast<wb_bf162*>(&out);
+    o2[0] = wb_f32x2_to_bf162(v0 * INV_128, v1 * INV_128);
+    o2[1] = wb_f32x2_to_bf162(v2 * INV_128, v3 * INV_128);
     *reinterpret_cast<uint2*>(x_out + base) = out;
 }
 
@@ -405,10 +392,10 @@ __global__ void h4_decode_from_tiled_fp16_kernel(
             u32 p1 = dequant_pair_shift(ws[wi], 4);
             u32 p2 = dequant_pair_shift(ws[wi], 8);
             u32 p3 = dequant_pair_shift(ws[wi], 12);
-            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 0]) : "r"(p0), "r"(sh2));
-            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 1]) : "r"(p1), "r"(sh2));
-            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 2]) : "r"(p2), "r"(sh2));
-            asm("mul.rn.f16x2 %0, %1, %2;" : "=r"(dst[wi * 4 + 3]) : "r"(p3), "r"(sh2));
+            dst[wi * 4 + 0] = wb_f16x2_mul(p0, sh2);
+            dst[wi * 4 + 1] = wb_f16x2_mul(p1, sh2);
+            dst[wi * 4 + 2] = wb_f16x2_mul(p2, sh2);
+            dst[wi * 4 + 3] = wb_f16x2_mul(p3, sh2);
         }
     }
 }
@@ -417,7 +404,7 @@ __global__ void h4_decode_from_tiled_fp16_kernel(
 __global__ void h4_decode_from_tiled_bf16_kernel(
     const uint4* __restrict__ q_tiled,
     const u16* __restrict__ scales,
-    __nv_bfloat162* __restrict__ out_bf16x2,
+    wb_bf162* __restrict__ out_bf16x2,
     int rows, int k
 ) {
     const int groups = k >> 7;
@@ -438,7 +425,7 @@ __global__ void h4_decode_from_tiled_bf16_kernel(
         const int r = rt * 16 + half * 8 + g;
         const uint4 qv = q_tiled[((size_t)blk * 2 + half) * 32 + lane];
         const float sf = h4_f32(scales[(size_t)r * groups + grp]);
-        __nv_bfloat162* dst = out_bf16x2 + (size_t)r * k_pairs + c_pair_base;
+        wb_bf162* dst = out_bf16x2 + (size_t)r * k_pairs + c_pair_base;
         const u32 ws[4] = {qv.x, qv.y, qv.z, qv.w};
 #pragma unroll
         for (int wi = 0; wi < 4; ++wi) {
@@ -448,7 +435,7 @@ __global__ void h4_decode_from_tiled_bf16_kernel(
                 const int sh = pi * 4;
                 const float a = (float)((int)((w >> sh) & 15u) - 8) * sf;
                 const float b = (float)((int)((w >> (sh + 16)) & 15u) - 8) * sf;
-                dst[wi * 4 + pi] = __floats2bfloat162_rn(a, b);
+                dst[wi * 4 + pi] = wb_f32x2_to_bf162(a, b);
             }
         }
     }
@@ -476,12 +463,7 @@ __global__ void h4_embed_fp16_kernel(
         const float s = h4_f32(sc[j >> 6]);
         float a = ((int)(b & 15u) - 8) * s;
         float c = ((int)(b >> 4) - 8) * s;
-        u32 h;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-        asm("cvt.rn.f16x2.f32 %0, %2, %1;" : "=r"(h) : "f"(a), "f"(c));
-#else
-        h = (u32)h4_f16(a) | ((u32)h4_f16(c) << 16);
-#endif
+        u32 h = wb_f32x2_to_f16x2(a, c);
         dst[j] = h;
     }
 }
@@ -491,7 +473,7 @@ extern "C" {
 void launch_h4_fwht128_fp16(const u16* x_in, u16* x_out, int n_rows, int k, void* stream_ptr) {
     const int total_blocks = n_rows * (k >> 7);
     if (total_blocks <= 0) return;
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int warps_per_blk = 4;
     h4_fwht128_fp16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
 }
@@ -499,21 +481,21 @@ void launch_h4_fwht128_fp16(const u16* x_in, u16* x_out, int n_rows, int k, void
 void launch_h4_f2chirp128_fp16(const u16* x_in, u16* x_out, int n_rows, int k, void* stream_ptr) {
     const int total_blocks = n_rows * (k >> 7);
     if (total_blocks <= 0) return;
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int warps_per_blk = 4;
     h4_f2chirp128_fp16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
 }
 
-void launch_h4_f2chirp128_bf16(const __nv_bfloat16* x_in, __nv_bfloat16* x_out, int n_rows, int k, void* stream_ptr) {
+void launch_h4_f2chirp128_bf16(const wb_bf16* x_in, wb_bf16* x_out, int n_rows, int k, void* stream_ptr) {
     const int total_blocks = n_rows * (k >> 7);
     if (total_blocks <= 0) return;
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int warps_per_blk = 4;
     h4_f2chirp128_bf16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
 }
 
 void launch_h4_pack_tiled(const int8_t* q_in, uint4* q_tiled, int rows, int k, void* stream_ptr) {
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int total = (rows >> 4) * (k >> 7) * 32;
     h4_pack_tiled_kernel<<<(total + 255) / 256, 256, 0, stream>>>(q_in, q_tiled, rows, k);
 }
@@ -522,7 +504,7 @@ void launch_h4_project_fp16(
     const uint4* q_tiled, const u16* s, const u16* x, u16* y, float* tmp,
     int rows, int k, int batch, int split, int warps, int rt, void* stream_ptr
 ) {
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int tile_rows = 16 * warps * rt;
     const int row_blocks = (rows + tile_rows - 1) / tile_rows;
     const int grid = row_blocks * split;
@@ -546,15 +528,15 @@ void launch_h4_project_fp16(
 void launch_h4_decode_from_tiled_fp16(
     const uint4* q_tiled, const u16* s, u32* out_fp16x2, int rows, int k, void* stream_ptr
 ) {
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int total = (rows >> 4) * (k >> 7) * 32;
     h4_decode_from_tiled_fp16_kernel<<<(total + 255) / 256, 256, 0, stream>>>(q_tiled, s, out_fp16x2, rows, k);
 }
 
 void launch_h4_decode_from_tiled_bf16(
-    const uint4* q_tiled, const u16* s, __nv_bfloat162* out_bf16x2, int rows, int k, void* stream_ptr
+    const uint4* q_tiled, const u16* s, wb_bf162* out_bf16x2, int rows, int k, void* stream_ptr
 ) {
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int total = (rows >> 4) * (k >> 7) * 32;
     h4_decode_from_tiled_bf16_kernel<<<(total + 255) / 256, 256, 0, stream>>>(q_tiled, s, out_bf16x2, rows, k);
 }
@@ -564,7 +546,7 @@ void launch_h4_embed_fp16(
     int n_tok, int k, int vocab_size, void* stream_ptr
 ) {
     if (n_tok <= 0) return;
-    cudaStream_t stream = (cudaStream_t)stream_ptr;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
     h4_embed_fp16_kernel<<<n_tok, 256, 0, stream>>>(q_raw, s, ids, out_fp16x2, n_tok, k, vocab_size);
 }
 

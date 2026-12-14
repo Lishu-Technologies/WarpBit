@@ -26,13 +26,22 @@ def _with_plugin_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 def cmd_build(args: argparse.Namespace) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    build_sh = repo_root / "csrc" / "build.sh"
+    is_hip = False
+    try:
+        import torch
+        is_hip = getattr(torch.version, "hip", None) is not None
+    except Exception:
+        pass
+    build_sh = repo_root / "csrc" / ("build_hip.sh" if is_hip else "build.sh")
     if not build_sh.exists():
         print(f"ERROR: build script not found at {build_sh}", file=sys.stderr)
         return 1
     env = os.environ.copy()
     if args.arch:
-        env["CUDA_ARCH"] = args.arch
+        if is_hip:
+            env["ROCM_ARCH"] = args.arch
+        else:
+            env["CUDA_ARCH"] = args.arch
     return subprocess.call(["bash", str(build_sh)], env=env)
 
 
