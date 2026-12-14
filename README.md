@@ -63,15 +63,15 @@ Standard quantization stacks (AWQ, GPTQ, GGUF, BitsAndBytes) leave embeddings/he
 | **`ctx = 1024`** | **`67.77 tok/s`** (`14.8 ms`) | **`128.39 tok/s`** | **`226.00 tok/s`** | **`383.66 tok/s`** *(vs AWQ-Marlin `342.3`)* | **`415.67 tok/s`** *(`26.0/req`)* | **`33.5×`** |
 | **`ctx = 4096`** | **`66.18 tok/s`** (`15.1 ms`) | **`117.29 tok/s`** | **`207.37 tok/s`** | **`269.77 tok/s`** *(`33.7/req`)* | — | **`79,133` KV tok (`18.45×`)** |
 
-| Official Benchmark (Zero-Calibration, Zero-KL) | `Qwen3.5-9B-WarpBit-H4` (`4.30 GiB`) | `Qwen3.8-27B-WarpBit-v6` (`7.45 GiB`, 2.00b F2+SVD16) |
+| Official Benchmark (Zero-Calibration, Zero-KL) | `Qwen3.5-9B-WarpBit-H4` (`4.30 GiB`) | `Qwen3.8-27B-WarpBit-v6` (`8.14 GiB`, 2.50b 256S Dual-Pipe) |
 | :--- | :---: | :---: |
-| **WikiText-2 PPL** *(16,352 tokens)* | **`9.6035`** | **`9.8460`** |
-| **ARC-Challenge** *(n=50)* | **`96.0%`** (48/50) | **`94.0%`** (47/50) |
-| **ARC-Easy** *(n=50)* | **`98.0%`** (49/50) | **`100.0%`** (50/50) |
-| **BoolQ** *(n=50)* | **`92.0%`** (46/50) | **`88.0%`** (44/50) |
-| **GSM8K** *(n=25)* | **`92.0%`** (23/25) | **`84.0%`** (21/25) |
-| **Python Exec `pass@1`** *(10 tasks)* | **`90.0%`** (9/10) | **`90.0%`** (9/10) |
-| **Live vLLM `B=1` Speed** | **`67.77 tok/s`** | **`16.13 – 17.60 tok/s`** *(v5 64KB SMEM, `2.37×` faster)* |
+| **WikiText-2 PPL** *(16,352 tokens)* | **`9.6035`** | **`8.1289`** *(-1.72 PPL vs 2.00b!)* |
+| **ARC-Challenge** *(n=50)* | **`96.0%`** (48/50) | **`98.0%`** (49/50) |
+| **ARC-Easy** *(n=50)* | **`98.0%`** (49/50) | **`98.0%`** (49/50) |
+| **BoolQ** *(n=50)* | **`92.0%`** (46/50) | **`92.0%`** (46/50) |
+| **GSM8K** *(n=25)* | **`92.0%`** (23/25) | **`80.0%`** (20/25) |
+| **Python Exec `pass@1`** *(10 tasks)* | **`90.0%`** (9/10) | **`100.0%`** (10/10) |
+| **Live vLLM `B=1` Speed** | **`67.77 tok/s`** | **`20.85 – 22.42 tok/s`** *(256S Dual-Pipe + CUDA Graphs, `+29%`)* |
 
 ### 2. Ace 2 — `WarpBit-256S-Native` 384B-Keyed Dual-Pipeline (`csrc/f2_256s_dualpipe.cu`)
 
@@ -82,7 +82,7 @@ Standard quantization stacks (AWQ, GPTQ, GGUF, BitsAndBytes) leave embeddings/he
 
 ### 3. Ace 3 — `Qwen4-35B-A3B-WarpBit-1Bit` (56.8B Total / 256E 1-Bit) + Native MTP Speculative Decoding
 
-*Resident GPU VRAM: **`6.92 GiB`** · Peak VRAM: **`7.39 GiB`** · Zero-VRAM 4-bit CPU PLE (`QD=16 POSIX_FADV_RANDOM`) · 40L 256E MoE MLP = **`6.60 ms/tok`** · Triton Fused GDN + Full CUDA Graph.*
+*Resident GPU VRAM: **`6.92 GiB`** · Peak VRAM: **`7.39 GiB`** · Official WikiText-2 Test PPL (`16,352` tok): **`15.8239`** · Zero-VRAM 4-bit CPU PLE (`QD=16 POSIX_FADV_RANDOM`) · 40L 256E MoE MLP = **`6.60 ms/tok`** · Triton Fused GDN + Full CUDA Graph.*
 
 | Task Prompt | Eager `B=1` | CUDA-Graph `B=1` | Native MTP Peak | Accept Rate / `tau` | Exact Parity vs `B=1` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -124,10 +124,10 @@ All 12 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds
 
 | Model | Track / Format | GPU VRAM | Verified RTX 3060 12GB Result | HuggingFace | ModelScope |
 | :--- | :---: | :---: | :--- | :---: | :---: |
-| **`Qwen3.5-9B-WarpBit-H4`** | `4.125b` H4-Chirp | `4.30 GiB` | `415.67 tok/s` (`B=16`) · `96%` ARC-C · `92%` GSM8K | [HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
-| **`Qwen3.8-27B-WarpBit-v6`** | `2.00b` F2 + SVD16 | `7.45 GiB` | `17.6 tok/s` · `100%` ARC-E · `94%` ARC-C · `90%` Code | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-v6) | [MS](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
-| **`Qwen4-35B-A3B-WarpBit-1Bit`** | `1.00b` 256E MoE + MTP | `6.92 GiB` | `40.0 tok/s` B=1 · **`58.87 tok/s` Lossless MTP** | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-1Bit) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-1Bit) |
-| **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | `1.50b` 128E Omni MoE | `8.38 GiB` | `0.289 ms` 1-launch 3D MoE · `8.86/19.84 dB` SQNR | [HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
+| **`Qwen3.5-9B-WarpBit-H4`** | `4.125b` H4-Chirp | `4.30 GiB` | `415.67 tok/s` (`B=16`) · WT2 PPL `9.60` · `96%` ARC-C | [HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
+| **`Qwen3.8-27B-WarpBit-v6`** | `2.50b` 256S Dual-Pipe | `8.14 GiB` | **`22.42 tok/s`** · WT2 PPL **`8.13`** · **`100%` Code pass@1** | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-v6) | [MS](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **`Qwen4-35B-A3B-WarpBit-1Bit`** | `1.00b` 256E MoE + MTP | `6.92 GiB` | `40.0 tok/s` B=1 · **`58.87 tok/s` Lossless MTP** · PPL `15.82` | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-1Bit) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-1Bit) |
+| **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | 4-Tier Acoustic-Safe MoE | `9.36 GiB` | `23.04 tok/s` · WT2 PPL **`12.99`** · **`0.00% CER`** CN Voice | [HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
 | **`Qwen-Image-2512-WarpBit-H4`** | `4.125b` H4-Chirp | `10.08 GiB` | `10.85 s/step` (`1024×1024`, crisp calligraphy) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
 | **`Qwen-Image-2512-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.40 GiB`** | **`4.45 s/pass`** (`7.00G` peak, `cos 0.99996`) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-T2.5) |
 | **`HunyuanVideo-13B-WarpBit-H4`** | `4.125b` H4-Chirp | `6.72 GiB` | `46.66 s/step` (`768×448×33f`) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-H4) |
