@@ -6,7 +6,7 @@
 
 *Zero GPTQ · Zero Cholesky LDLQ · Zero Calibration Data · Zero Post-Hoc KL Distillation · 384-Byte Cryptographic Key Vault*
 
-*Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit)** at **`40.0 tok/s` B=1 & `58.87 tok/s` Lossless Native MTP** in **`6.92 GiB`** — **simultaneously with `920K` GPU-resident / `1M–10M+` Infinite Context (`WarpInf-F2`) in `9.50 GiB` peak VRAM** — **Qwen3.8-27B (256S Dual-Pipe)** at **`22.42 tok/s`** (`8.13` WT2 PPL, `100%` Code), **Qwen3.5-9B-H4** up to **`415.67 tok/s`** (`1.39M` GPU-resident KV!), **HunyuanVideo-13B** at **`15.31 s/step`** (`7.11 GiB` peak), **LTX-2 19B Audio+Video** at **`4.30 s/pass`** (`6.86 GiB` peak), and **Qwen-Image-2512 (20B)** at **`4.45 s/pass`** (`7.00 GiB` peak — 8 GB GPU zero-offload!) — all on a **single 12 GB RTX 3060**.*
+*Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit / 1.5-Bit)** up to **`60.27 tok/s` Lossless Native MTP** (`9.90` WT2 PPL in `8.84 GiB` T1.5, or `6.92 GiB` 1Bit **co-resident with `920K` GPU / `1M–10M+` Infinite Context**), **Gemma-4-31B-it (256S Dual-Pipe)** at **`18.15 tok/s`** (`100%` ARC-E, `96%` GSM8K in `9.63 GiB`), **Qwen3.8-27B (256S Dual-Pipe)** at **`22.42 tok/s`** (`8.13` WT2 PPL, `100%` Code), **Qwen3.5-9B-H4** up to **`415.67 tok/s`** (`1.39M` GPU-resident KV!), **MiniMax-H3-Image (33.1B)** in **`9.45 GiB`** (`13.25 s/pass`), **LTX-2.5-22B Audio+Video** in **`7.07 GiB`** (`4.32 s/pass`), and **Wan2.2-I2V-A14B** in **`4.56 GiB/expert`** — all **zero-offload on a single 12 GB RTX 3060**.*
 
 [![License](https://img.shields.io/badge/License-AGPL_3.0_%2F_Commercial-blue.svg)](LICENSE)
 [![Enterprise Demo](https://img.shields.io/badge/Enterprise_Demo-Living_OS_Showcase-00C896.svg)](https://github.lishudijun.com/demo/#warpbit)
@@ -15,7 +15,7 @@
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
 
-[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (HF & ModelScope)**](#pre-quantized-v06-checkpoints-12-models) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (20 Checkpoints)**](#pre-quantized-v06-checkpoints-20-models) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -143,7 +143,10 @@ WarpBit v0.6 introduces **WarpBit-DiT Full-Turbo** (`warpbit/dit/linear.py` + ze
 | **`Qwen-Image-2512`** *(20B, `1024×1024`)* | `38.06 GiB` | **`6.40 GiB`** | **`7.00 GiB`** *(8G Ready!)* | **`4.45 s/pass`** *(CFG **`~8.90 s/step`**)* | **`1.35×`** vs v0.2 (`12.05s`) | **`0.999961`** *(PSNR `+2.31 dB` vs v0.2)* |
 | **`HunyuanVideo-13B`** *(13B, `768×448×33f`)* | `25.64 GiB` | **`4.94 GiB`** | **`7.11 GiB`** *(8G Ready!)* | **`15.31 s/step`** | **`3.26×`** vs v0.2 (`49.94s`) | **`0.999913`** *(vs H4 `0.9944`)* |
 | **`Wan2.2-T2V-A14B`** *(27B MoE, `832×480×33f`)* | `53.20 GiB` | **`4.57 GiB/exp`** | **`8.11 GiB`** | **`26.87 s/pass`** | **`2.56×`** vs H4 (`68.69s`) | **`0.999851`** *(vs H4 `0.9840`)* |
+| **`Wan2.2-I2V-A14B`** *(27B MoE I2V, `832×480×33f`)* | `57.00 GiB` | **`4.56 GiB/exp`** | **`8.11 GiB`** | **`25.67 s/pass`** | **`1.10×`** vs BF16-Opt (`80/80` Sage) | **`0.999866`** / **`0.999919`** |
 | **`LTX-2-19B`** *(19B Audio+Video, `768×512×49f`)* | `37.76 GiB` | **`6.22 GiB`** | **`6.86 GiB`** *(8G Ready!)* | **`4.30 s/pass`** | **`3.37×`** vs v0.2 (`~14.5s`) | Vid **`0.999858`** / Aud **`0.999937`** |
+| **`LTX-2.5-22B`** *(22B Audio+Video, `768×512×49f`)* | `39.13 GiB` | **`6.48 GiB`** | **`7.16 GiB`** *(8G Ready!)* | **`4.32 s/pass`** | **`1.10×`** vs BF16-Opt (`5.53×` shrink) | Aud **`0.999941`** *(0 NaN)* |
+| **`MiniMax-H3-Image`** *(33.1B 6-Step PDD, `1024×1024`)* | `61.74 GiB` | **`9.54 GiB`** | **`10.58 GiB`** *(12G Fit!)* | **`13.25 s/pass`** *(`~79.5s` 6-step)* | **`6.53×` shrink** (`99.75%` quant) | **`0.999834`** *(0 NaN)* |
 
 ```python
 from warpbit.dit import load_warpbit_dit_into_module, set_dit_fast_fp16_acc, warpbit_sage_sdpa_context
@@ -155,24 +158,32 @@ with warpbit_sage_sdpa_context(enabled=True):  # Pure-Triton INT8-QK + FP16acc-P
 
 ---
 
-## Pre-Quantized v0.6 Checkpoints (12 Models)
+## Pre-Quantized v0.6 Checkpoints (20 Models)
 
-All 12 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
+All 20 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
 
 | Model | Track / Format | GPU VRAM | Verified RTX 3060 12GB Result | HuggingFace | ModelScope |
 | :--- | :---: | :---: | :--- | :---: | :---: |
 | **`Qwen3.5-9B-WarpBit-H4`** | `4.125b` H4-Chirp | `4.30 GiB` | `415.67 tok/s` (`B=16`) · WT2 PPL `9.60` · `96%` ARC-C | [HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
 | **`Qwen3.8-27B-WarpBit-v6`** | `2.50b` 256S Dual-Pipe | `8.14 GiB` | **`22.42 tok/s`** · WT2 PPL **`8.13`** · **`100%` Code pass@1** | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-v6) | [MS](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **`Gemma-4-31B-it-WarpBit-v6`** | `2.50b` 256S Dual-Pipe | **`9.63 GiB`** | **`18.15 tok/s`** · **`100%` ARC-E · `96%` GSM8K · `90%` Code** | [HF](https://huggingface.co/Jugan1996/Gemma-4-31B-it-WarpBit-v6) | [MS](https://modelscope.cn/models/jugan96/Gemma-4-31B-it-WarpBit-v6) |
 | **`Qwen4-35B-A3B-WarpBit-1Bit`** | `1.00b` 256E MoE + MTP | `6.92 GiB` | `40.0 tok/s` B=1 · **`58.87 tok/s` Lossless MTP** · PPL `15.82` | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-1Bit) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-1Bit) |
+| **`Qwen4-35B-A3B-WarpBit-T1.5`** | `1.50b` 256E MoE + MTP | **`8.84 GiB`** | `37.0 tok/s` B=1 · **`60.27 tok/s` Lossless MTP** · **WT2 PPL `9.90`** | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-T1.5) |
 | **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | 4-Tier Acoustic-Safe MoE | `9.36 GiB` | `23.04 tok/s` · WT2 PPL **`12.99`** · **`0.00% CER`** CN Voice | [HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
 | **`Qwen-Image-2512-WarpBit-H4`** | `4.125b` H4-Chirp | `10.08 GiB` | `10.85 s/step` (`1024×1024`, crisp calligraphy) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
 | **`Qwen-Image-2512-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.40 GiB`** | **`4.45 s/pass`** (`7.00G` peak, `cos 0.99996`) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-T2.5) |
+| **`MiniMax-H3-Image-WarpBit-H4`** | `4.125b` H4-Chirp (24G) | `16.02 GiB` | `3.85×` shrink (`10.19%` RMSE, `99.75%` quantized, 24 GB fit) | [HF](https://huggingface.co/Jugan1996/MiniMax-H3-Image-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/MiniMax-H3-Image-WarpBit-H4) |
+| **`MiniMax-H3-Image-WarpBit-T2.5`** | `v6 F2-X10` (12G Fit!) | **`9.45 GiB`** | **`13.25 s/pass`** (`10.58G` peak, **`6.53×` shrink** from 61.7G!) | [HF](https://huggingface.co/Jugan1996/MiniMax-H3-Image-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/MiniMax-H3-Image-WarpBit-T2.5) |
 | **`HunyuanVideo-13B-WarpBit-H4`** | `4.125b` H4-Chirp | `6.72 GiB` | `46.66 s/step` (`768×448×33f`) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-H4) |
 | **`HunyuanVideo-13B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`4.94 GiB`** | **`15.31 s/step`** (`7.11G` peak, **`3.26×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/HunyuanVideo-13B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/HunyuanVideo-13B-WarpBit-T2.5) |
 | **`Wan2.2-T2V-A14B-WarpBit-H4`** | `4.125b` H4-Chirp | `7.25 GiB` | `68.69 s/pass` (`832×480×33f`) | [HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-H4) |
 | **`Wan2.2-T2V-A14B-WarpBit-T2.5`** | `v6 F2-X10` | **`4.57 GiB`** | **`26.87 s/pass`** (`8.11G` peak, **`2.56×`** vs H4) | [HF](https://huggingface.co/Jugan1996/Wan2.2-T2V-A14B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-T2V-A14B-WarpBit-T2.5) |
+| **`Wan2.2-I2V-A14B-WarpBit-H4`** | `4.125b` H4-Chirp I2V | `7.20 GiB/exp` | `14.40 GiB` total · `10.125%` RMSE · 12 GB active-expert fit | [HF](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-H4) |
+| **`Wan2.2-I2V-A14B-WarpBit-T2.5`** | `v6 F2-X10` I2V (8G) | **`4.56 GiB/exp`** | **`25.67 s/pass`** (`8.11G` peak, `80/80` Sage, `cos 0.9999`) | [HF](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-T2.5) |
 | **`LTX-2-19B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `9.64 GiB` | `6.62 s/pass` (`768×512×49f` Audio+Video) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-H4) |
 | **`LTX-2-19B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.22 GiB`** | **`4.30 s/pass`** (`6.86G` peak, **`3.37×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-T2.5) |
+| **`LTX-2.5-22B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `10.74 GiB` | `3.64×` shrink (`10.11%` RMSE, 12 GB GPU zero-offload) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-H4) |
+| **`LTX-2.5-22B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.48 GiB`** | **`4.32 s/pass`** (`7.16G` peak, **`5.53×` shrink**, 8 GB ready!) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-T2.5) |
 
 ---
 

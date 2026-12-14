@@ -24,7 +24,7 @@ import run_qwen4_35b_1bit_spec_bench as base_q4
 from run_qwen4_35b_1bit_cudagraph_spec import FastPread4BitPLE
 
 WT2_PATH = Path("/home/ma/eval_benchmarks/wikitext-2-raw-v1/test-00000-of-00001.parquet")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/eval_qwen4_35b_1bit_ppl.json")
+OUT_JSON = Path(os.environ.get("QWEN4_PPL_OUT_JSON", "/mnt/d/antigravity/WarpBit/output/eval_qwen4_35b_1bit_ppl.json"))
 
 
 class _FastPLEModule(nn.Module):
@@ -78,7 +78,7 @@ def main():
     ppl = math.exp(nll_sum / n_toks)
     peak_gb = torch.cuda.max_memory_allocated(device) / 1024**3
     res = {
-        "model": "Qwen4-35B-A3B-WarpBit-1Bit",
+        "model": base_q4.CKPT_DIR.name,
         "wikitext2_ppl": round(ppl, 4),
         "wikitext2_tokens": n_toks,
         "chunk_len": chunk_len,

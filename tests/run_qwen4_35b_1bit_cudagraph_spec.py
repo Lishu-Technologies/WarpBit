@@ -37,7 +37,7 @@ from triton_fused_gdn import fused_gdn_forward_triton
 
 MAX_SEQ = 1024
 MAX_VERIFY = 5
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/bench_qwen4_35b_1bit_cudagraph_spec.json")
+OUT_JSON = Path(os.environ.get("QWEN4_OUT_JSON", "/mnt/d/antigravity/WarpBit/output/bench_qwen4_35b_1bit_cudagraph_spec.json"))
 
 
 class StaticQSAState:
@@ -166,7 +166,8 @@ class FastPread4BitPLE:
         self.fds: list[int] = []
         self.shard_info: list[tuple[int, int, int]] = [None] * 128  # type: ignore
         self.rows_per_shard = 0
-        for fi, sf in enumerate(sorted(ple_dir.glob("q4_ple_shard_*.safetensors"))):
+        shard_files = sorted(ple_dir.glob("q4_ple_shard_*.safetensors")) or sorted(ple_dir.glob("ple_q4_shard_*.safetensors"))
+        for fi, sf in enumerate(shard_files):
             fd = os.open(str(sf), os.O_RDONLY)
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_RANDOM)
             self.fds.append(fd)
@@ -174,13 +175,15 @@ class FastPread4BitPLE:
             hdr = json.loads(os.pread(fd, hlen, 8).decode("utf-8"))
             base = 8 + hlen
             for k, meta in hdr.items():
-                if k.endswith(".h4_p"):
+                if k.endswith(".h4_p") or k.endswith(".h4_qr"):
                     idx = int(k.split("shard_")[1].split(".")[0])
                     if self.rows_per_shard == 0:
                         self.rows_per_shard = int(meta["shape"][0])
+                    suf = ".h4_p" if k.endswith(".h4_p") else ".h4_qr"
                     p0, _ = meta["data_offsets"]
-                    s0, _ = hdr[k[:-5] + ".h4_s"]["data_offsets"]
+                    s0, _ = hdr[k[:-len(suf)] + ".h4_s"]["data_offsets"]
                     self.shard_info[idx] = (fi, base + p0, base + s0)
+        assert all(x is not None for x in self.shard_info), f"Missing PLE shards in {ple_dir}!"
         lut = np.empty((256, 2), dtype=np.float32)
         for b in range(256):
             lut[b, 0] = (b & 0xF) - 8

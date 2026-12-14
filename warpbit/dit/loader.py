@@ -92,12 +92,23 @@ def _infer_quantized_modules(weight_map: dict[str, str], mode: str) -> set[str]:
     return out
 
 
+def _has_submodule_parent(root: nn.Module, dotted_name: str) -> bool:
+    parts = dotted_name.split(".")
+    cur = root
+    for p in parts[:-1]:
+        if not hasattr(cur, p):
+            return False
+        cur = getattr(cur, p)
+    return hasattr(cur, parts[-1])
+
+
 def patch_dit_module_from_safetensors(
     model: nn.Module,
     ckpt_dir: str | Path,
     device: str | torch.device = "cuda",
     raw_dtype: torch.dtype = torch.bfloat16,
     key_remap: dict[str, str] | None = None,
+    ignore_missing: bool = False,
 ) -> dict:
     """Replace quantized nn.Linear layers on `model` (even if initialized on meta device!)
     with WarpBitH4DiTLinear / WarpBitT25DiTLinear and stream weights directly onto `device`.
@@ -160,6 +171,8 @@ def patch_dit_module_from_safetensors(
                 if k.endswith(".h4_s"):
                     prefix = k[: -len(".h4_s")]
                     mprefix = map_key(prefix)
+                    if ignore_missing and not _has_submodule_parent(model, mprefix):
+                        continue
                     if mprefix not in swapped:
                         s_t = f.get_tensor(k)
                         rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
@@ -176,6 +189,8 @@ def patch_dit_module_from_safetensors(
                 elif k.endswith(".f2_sc"):
                     prefix = k[: -len(".f2_sc")]
                     mprefix = map_key(prefix)
+                    if ignore_missing and not _has_submodule_parent(model, mprefix):
+                        continue
                     if mprefix not in swapped:
                         s_t = f.get_tensor(k)
                         rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
@@ -192,6 +207,8 @@ def patch_dit_module_from_safetensors(
                 elif k.endswith(".t25_s"):
                     prefix = k[: -len(".t25_s")]
                     mprefix = map_key(prefix)
+                    if ignore_missing and not _has_submodule_parent(model, mprefix):
+                        continue
                     if mprefix not in swapped:
                         s_t = f.get_tensor(k)
                         rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
@@ -207,6 +224,8 @@ def patch_dit_module_from_safetensors(
                 elif k.endswith(".t1024_sc"):
                     prefix = k[: -len(".t1024_sc")]
                     mprefix = map_key(prefix)
+                    if ignore_missing and not _has_submodule_parent(model, mprefix):
+                        continue
                     if mprefix not in swapped:
                         s_t = f.get_tensor(k)
                         rows, groups = int(s_t.shape[0]), int(s_t.shape[1])
@@ -222,13 +241,16 @@ def patch_dit_module_from_safetensors(
 
             # Second pass in shard: load all tensors directly to target_device
             for k in keys:
-                t = f.get_tensor(k)
                 # Quantized buffer?
                 handled = False
                 for suf in (".h4_qt", ".h4_s", ".t25_u4", ".t25_u1", ".t25_s", ".t1024_p", ".t1024_s0", ".t1024_sc", ".f2_p", ".f2_s0", ".f2_sc"):
                     if k.endswith(suf):
                         prefix = k[: -len(suf)]
                         mprefix = map_key(prefix)
+                        if ignore_missing and mprefix not in swapped:
+                            handled = True
+                            break
+                        t = f.get_tensor(k)
                         buf_name = suf[1:]
                         mod = _get_submodule(model, mprefix)
                         getattr(mod, buf_name).copy_(t.to(target_device, non_blocking=True))
@@ -240,6 +262,9 @@ def patch_dit_module_from_safetensors(
                 # Bias belonging to a quantized linear?
                 if k.endswith(".bias") and k[: -len(".bias")] in q_prefixes:
                     mprefix = map_key(k[: -len(".bias")])
+                    if ignore_missing and mprefix not in swapped:
+                        continue
+                    t = f.get_tensor(k)
                     mod = _get_submodule(model, mprefix)
                     mod.bias.copy_(t.to(device=target_device, dtype=torch.float16, non_blocking=True))
                     continue
@@ -247,6 +272,11 @@ def patch_dit_module_from_safetensors(
                 # Protected raw parameter or buffer
                 mk = map_key(k)
                 parts = mk.split(".")
+                if ignore_missing and len(parts) > 1 and not _has_submodule_parent(model, ".".join(parts[:-1])):
+                    continue
+                if ignore_missing and not _has_submodule_parent(model, mk):
+                    continue
+                t = f.get_tensor(k)
                 mod = _get_submodule(model, ".".join(parts[:-1])) if len(parts) > 1 else model
                 attr = parts[-1]
                 # Preserve fp32 for numerically sensitive modules (e.g. Wan's _keep_in_fp32_modules)
@@ -312,14 +342,23 @@ def load_warpbit_dit_into_module(
     device: str | torch.device = "cuda",
     raw_dtype: torch.dtype = torch.bfloat16,
     config_dir: str | Path | None = None,
+    config_dict: dict | None = None,
+    key_remap: dict[str, str] | None = None,
+    ignore_missing: bool = False,
 ) -> tuple[nn.Module, dict]:
     """Instantiate a Diffusers DiT model on meta device (0 RAM) and load WarpBit-DiT weights onto GPU."""
     from accelerate import init_empty_weights
 
-    cfg_path = Path(config_dir) if config_dir is not None else Path(ckpt_dir)
-    config = model_cls.load_config(str(cfg_path))
+    if config_dict is not None:
+        config = config_dict
+    else:
+        cfg_path = Path(config_dir) if config_dir is not None else Path(ckpt_dir)
+        config = model_cls.load_config(str(cfg_path))
     with init_empty_weights():
         model = model_cls.from_config(config)
-    info = patch_dit_module_from_safetensors(model, ckpt_dir, device=device, raw_dtype=raw_dtype)
+    info = patch_dit_module_from_safetensors(
+        model, ckpt_dir, device=device, raw_dtype=raw_dtype,
+        key_remap=key_remap, ignore_missing=ignore_missing,
+    )
     model.eval()
     return model, info

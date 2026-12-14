@@ -92,6 +92,9 @@ def main():
     ap.add_argument("--n-boolq", type=int, default=50)
     ap.add_argument("--n-gsm8k", type=int, default=25)
     ap.add_argument("--wt2-chunks", type=int, default=32)
+    ap.add_argument("--max-model-len", type=int, default=2048)
+    ap.add_argument("--gpu-mem-util", type=float, default=0.0)
+    ap.add_argument("--kv-cache-dtype", default="auto")
     args = ap.parse_args()
 
     from warpbit.vllm_plugin import detect_checkpoint_format, install_vllm_patch
@@ -101,17 +104,23 @@ def main():
 
     from vllm import LLM, SamplingParams
     is_lowbit = fmt in ("v6_f2", "v6_256s", "t25", "t25_1024s")
-    llm = LLM(
+    llm_kwargs = dict(
         model=args.model_dir,
         dtype="half",
-        max_model_len=2048,
+        max_model_len=args.max_model_len,
         max_num_seqs=1 if is_lowbit else 4,
         max_num_batched_tokens=512 if is_lowbit else 2048,
-        gpu_memory_utilization=0.95 if is_lowbit else 0.90,
+        gpu_memory_utilization=(args.gpu_mem_util if args.gpu_mem_util > 0 else (0.95 if is_lowbit else 0.90)),
         language_model_only=True,
         enable_prefix_caching=False,
         trust_remote_code=True,
     )
+    if args.kv_cache_dtype != "auto":
+        llm_kwargs["kv_cache_dtype"] = args.kv_cache_dtype
+    if is_lowbit:
+        llm_kwargs["compilation_config"] = {"cudagraph_capture_sizes": [1, 2]}
+        llm_kwargs["enable_extensible_kv_cache"] = False
+    llm = LLM(**llm_kwargs)
     tok = llm.get_tokenizer()
 
     def fmt_chat(user_msg: str, enable_thinking: bool = False) -> str:

@@ -37,9 +37,9 @@ from warpbit.kernels import get_h4_lib
 from warpbit.v6 import VaultKey
 from warpbit.v6._ext import get_f2v3_ext
 
-CKPT_DIR = Path("/home/ma/v6_verify/Qwen4-35B-A3B-WarpBit-1Bit")
-PLE_DIR = Path("/home/ma/models_warpbit/Qwen4-35B-A3B-WarpBit-1Bit/ple_cpu_shards")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/bench_qwen4_35b_1bit_spec.json")
+CKPT_DIR = Path(os.environ.get("QWEN4_CKPT_DIR", "/home/ma/v6_verify/Qwen4-35B-A3B-WarpBit-1Bit"))
+PLE_DIR = Path(os.environ.get("QWEN4_PLE_DIR", str(CKPT_DIR / "ple_cpu_shards") if (CKPT_DIR / "ple_cpu_shards").is_dir() else "/home/ma/models_warpbit/Qwen4-35B-A3B-WarpBit-1Bit/ple_cpu_shards"))
+OUT_JSON = Path(os.environ.get("QWEN4_OUT_JSON", "/mnt/d/antigravity/WarpBit/output/bench_qwen4_35b_1bit_spec.json"))
 
 
 class _H4Scratch:
@@ -136,7 +136,8 @@ class WarpBitV6MoEExperts(nn.Module):
         self.register_buffer("dn_p", dn_p, persistent=False)
         self.register_buffer("dn_s0", dn_s0, persistent=False)
         self.register_buffer("dn_sc", dn_sc, persistent=False)
-        self.edge2 = edge2
+        self.edge = edge2
+        self.bits = int(gu_p.shape[-1]) // 2
         self.ext = get_f2v3_ext()
         self.lh = get_h4_lib()
 
@@ -152,13 +153,13 @@ class WarpBitV6MoEExperts(nn.Module):
 
         ids_flat = top_k_index.reshape(-1).to(torch.int64).contiguous()  # [T * 8]
         # 1-Launch 100%-Active SMEM gate_up_proj for ALL T * 8 expert slots!
-        gu_out = self.ext.f2_moe_gemv_v4_fp16(self.gu_p, self.gu_s0, self.gu_sc, x_rot, ids_flat, self.edge2, 2)  # [T*8, 1024]
+        gu_out = self.ext.f2_moe_gemv_v4_fp16(self.gu_p, self.gu_s0, self.gu_sc, x_rot, ids_flat, self.edge, self.bits)  # [T*8, 1024]
         gate, up = gu_out.chunk(2, dim=-1)
         mid = (F.silu(gate) * up).contiguous()  # [T*8, 512]
         mid_rot = torch.empty_like(mid)
         self.lh.launch_h4_f2chirp128_fp16(mid.data_ptr(), mid_rot.data_ptr(), T * K_top, mid.size(-1), st)
         # 1-Launch 100%-Active SMEM down_proj for ALL T * 8 expert slots!
-        dn_out = self.ext.f2_moe_gemv_v4_fp16(self.dn_p, self.dn_s0, self.dn_sc, mid_rot, ids_flat, self.edge2, 2)  # [T*8, 2048]
+        dn_out = self.ext.f2_moe_gemv_v4_fp16(self.dn_p, self.dn_s0, self.dn_sc, mid_rot, ids_flat, self.edge, self.bits)  # [T*8, 2048]
         dn_out = dn_out.view(T, K_top, H)
         out = (dn_out * top_k_weights.to(torch.float16).unsqueeze(-1)).sum(dim=1)
         return out.to(orig_dtype)
@@ -173,16 +174,18 @@ class WarpBitMmap4BitPLE(nn.Module):
         self.files = []
         self.shard_loc: list[tuple[int, str, str]] = [None] * 128  # type: ignore
         self.rows_per_shard = 0
-        for fi, sf in enumerate(sorted(ple_dir.glob("q4_ple_shard_*.safetensors"))):
+        shard_files = sorted(ple_dir.glob("q4_ple_shard_*.safetensors")) or sorted(ple_dir.glob("ple_q4_shard_*.safetensors"))
+        for fi, sf in enumerate(shard_files):
             fobj = safe_open(str(sf), framework="pt", device="cpu")
             self.files.append(fobj)
             for k in fobj.keys():
-                if k.endswith(".h4_p"):
-                    # ...shard_<idx>.weight.h4_p
+                if k.endswith(".h4_p") or k.endswith(".h4_qr"):
+                    # ...shard_<idx>.weight.h4_p or ...shard_<idx>.h4_qr
                     idx = int(k.split("shard_")[1].split(".")[0])
                     if self.rows_per_shard == 0:
                         self.rows_per_shard = int(fobj.get_slice(k).get_shape()[0])
-                    self.shard_loc[idx] = (fi, k, k[:-5] + ".h4_s")
+                    suf = ".h4_p" if k.endswith(".h4_p") else ".h4_qr"
+                    self.shard_loc[idx] = (fi, k, k[:-len(suf)] + ".h4_s")
         assert all(x is not None for x in self.shard_loc), "Missing PLE shards!"
         self.shifts = torch.arange(0, 32, 4, dtype=torch.int32).view(1, 8)
         self.weight = nn.Parameter(torch.empty(0, device="cpu"), requires_grad=False)  # dummy for execution_device check
@@ -300,9 +303,6 @@ def _load_qwen4_v6(device: torch.device, dtype: torch.dtype):
         digest=torch.tensor(vk_raw["digest"], dtype=torch.uint8),
     )
     vault.upload_to_gpu(device)
-    edge2 = ext.build_f2_edge_cache(2).to(device)
-    scratch = _H4Scratch(device)
-
     meta = json.loads((CKPT_DIR / "warpbit_v6_moe_meta.json").read_text())
     gwm = meta["gpu_weight_map"]
     shards = {
@@ -311,6 +311,11 @@ def _load_qwen4_v6(device: torch.device, dtype: torch.dtype):
     }
     def get_t(key: str) -> torch.Tensor:
         return shards[gwm[key]].get_tensor(key)
+
+    sample_gu_key = "model.language_model.layers.0.mlp.experts.gate_up_proj.f2_p"
+    expert_bits = int(shards[gwm[sample_gu_key]].get_slice(sample_gu_key).get_shape()[-1]) // 2
+    edge2 = ext.build_f2_edge_cache(expert_bits).to(device)
+    scratch = _H4Scratch(device)
 
     with torch.device("meta"):
         model = Qwen4ExpForCausalLM(cfg)
@@ -405,7 +410,7 @@ def _load_qwen4_v6(device: torch.device, dtype: torch.dtype):
     gc.collect()
     torch.cuda.synchronize()
     vram_gb = torch.cuda.memory_allocated(device) / 1024**3
-    print(f"[LOAD] Qwen4-35B-A3B-1Bit (40L + 256E + Native MTP + Zero-VRAM PLE) loaded in {time.perf_counter()-t0:.2f}s | GPU VRAM = {vram_gb:.2f} GiB!", flush=True)
+    print(f"[LOAD] {CKPT_DIR.name} (40L + 256E {expert_bits/2:.2f}b + Native MTP + Zero-VRAM PLE) loaded in {time.perf_counter()-t0:.2f}s | GPU VRAM = {vram_gb:.2f} GiB!", flush=True)
     return model.eval(), mtp.eval(), cfg, vram_gb
 
 
