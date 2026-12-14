@@ -100,6 +100,7 @@ def get_f2v3_ext():
         _EXT_F2V3 = load(
             name=f"warpbit_v6_f2_fastreg_{arch_tag}",
             sources=[str(src)],
+            extra_include_paths=[str(_csrc_dir())],
             extra_cuda_cflags=flags,
             build_directory=str(bdir),
             verbose=False,
@@ -122,6 +123,7 @@ def get_polyglot_ext():
         _EXT_POLYGLOT = load(
             name=f"warpbit_v6_polyglot_{arch_tag}",
             sources=[str(src)],
+            extra_include_paths=[str(_csrc_dir())],
             extra_cuda_cflags=flags,
             build_directory=str(bdir),
             verbose=False,
