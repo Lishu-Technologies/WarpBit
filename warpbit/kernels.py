@@ -11,6 +11,7 @@ _LIB_T25 = None
 _LIB_T25_1024S = None
 _LIB_F2_256S = None
 _LIB_ZC = None
+_LIB_INFKV = None
 
 
 def find_lib_dir() -> Path:
@@ -171,3 +172,36 @@ def get_zc_lib() -> ctypes.CDLL:
         ]
         _LIB_ZC = lib
     return _LIB_ZC
+
+
+def get_infkv_lib() -> ctypes.CDLL:
+    """Load the WarpBit v0.6 WarpInf-F2 384B-Vault Infinite-Context KV CUDA library."""
+    global _LIB_INFKV
+    if _LIB_INFKV is None:
+        p = os.environ.get("WARPBIT_INFKV_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_infkv.so", "libwarpinf_f2_kv.so")
+        lib = ctypes.CDLL(str(so_path))
+        lib.warpinf_set_vault_keys.argtypes = [ctypes.c_uint32] * 4
+        lib.launch_warpinf_compress_pages_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_warpinf_build_envelope_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_warpinf_score_pages_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_float, ctypes.c_float, ctypes.c_void_p,
+        ]
+        lib.launch_warpinf_fused_decode_attn_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+        ]
+        _LIB_INFKV = lib
+    return _LIB_INFKV

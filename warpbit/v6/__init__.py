@@ -9,6 +9,7 @@ Modules:
 """
 
 from warpbit.v6.f2_fastreg import F2ChirpRotation, F2FastRegLinear, VaultKey
+from warpbit.v6.infinite_ctx import WarpInfBudget, WarpInfF2Engine, WarpInfF2LayerCache
 from warpbit.v6.living_sidecar import CA3CA1Hippocampus, FirstPersonVisibilityGate, RetrievalResult
 from warpbit.v6.polyglot import PolyglotDualBrainLinear
 from warpbit.v6.symplectic_ssm import ContentWaveSymplecticDeltaLayer, NativeOrthoYBZ
@@ -22,6 +23,9 @@ __all__ = [
     "VaultKey",
     "F2ChirpRotation",
     "F2FastRegLinear",
+    "WarpInfBudget",
+    "WarpInfF2LayerCache",
+    "WarpInfF2Engine",
     "PolyglotDualBrainLinear",
     "embed_client_watermark",
     "extract_group_scales_from_plaintext",
