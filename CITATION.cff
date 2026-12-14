@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+title: "WarpBit v0.6: Hardware-Native Sub-Bit AI Inference Engine & WarpInf-F2 Infinite Context"
+message: "If you use WarpBit, WarpInf-F2, or any WarpBit pre-compressed checkpoints in your research or engineering, please cite this software."
+type: software
+version: "0.6.1"
+date-released: "2026-12-14"
+license: "AGPL-3.0"
+repository-code: "https://github.com/Lishu-Technologies/WarpBit"
+url: "https://github.lishudijun.com/"
+authors:
+  - family-names: "Li"
+    given-names: "Shu"
+    affiliation: "Lishu Technologies"
+    email: "contact@lishudijun.com"
+keywords:
+  - "sub-bit quantization"
+  - "LLM inference"
+  - "CUDA kernels"
+  - "infinite context"
+  - "KV cache compression"
+  - "Mixture of Experts"
+  - "Diffusion Transformers"
+abstract: >-
+  WarpBit v0.6 is an open-core CUDA/Triton sub-bit inference engine designed for running
+  30B-56B+ LLMs, MoE, Omni-Audio, and 13B-20B Image/Video Diffusion Transformers natively
+  on single 12 GB consumer GPUs with zero offload. It provides three hardware-matched
+  inference tiers (H4 Parallel, 256S Dual-Pipeline, 1024S Ultra-Low-Bit) together with
+  WarpInf-F2, a hardware-adaptive 1M-10M+ infinite KV-cache engine powered by involutory
+  F2-Chirp transforms, exact Max-Lloyd quantization, 384-byte Vault keystream binding,
+  and Cauchy-Envelope page routing across GPU VRAM, pinned RAM, and NVMe storage.
