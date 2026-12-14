@@ -16,7 +16,7 @@
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#quick-start)
 
-[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (20 Checkpoints)**](#pre-quantized-v06-checkpoints-20-models) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (22 Checkpoints)**](#pre-quantized-v06-checkpoints-22-models) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -159,9 +159,9 @@ with warpbit_sage_sdpa_context(enabled=True):  # Pure-Triton INT8-QK + FP16acc-P
 
 ---
 
-## Pre-Quantized v0.6 Checkpoints (20 Models)
+## Pre-Quantized v0.6 Checkpoints (22 Models)
 
-All 20 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
+All 22 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
 
 | Model | Track / Format | GPU VRAM | Verified RTX 3060 12GB Result | HuggingFace | ModelScope |
 | :--- | :---: | :---: | :--- | :---: | :---: |
@@ -171,6 +171,8 @@ All 20 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds
 | **`Qwen4-35B-A3B-WarpBit-1Bit`** | `1.00b` 256E MoE + MTP | `6.92 GiB` | `40.0 tok/s` B=1 · **`58.87 tok/s` Lossless MTP** · PPL `15.82` | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-1Bit) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-1Bit) |
 | **`Qwen4-35B-A3B-WarpBit-T1.5`** | `1.50b` 256E MoE + MTP | **`8.84 GiB`** | `37.0 tok/s` B=1 · **`60.27 tok/s` Lossless MTP** · **WT2 PPL `9.90`** | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-T1.5) |
 | **`Qwen3-Omni-30B-A3B-WarpBit-T1.5`** | 4-Tier Acoustic-Safe MoE | `9.36 GiB` | `23.04 tok/s` · WT2 PPL **`12.99`** · **`0.00% CER`** CN Voice | [HF](https://huggingface.co/Jugan1996/Qwen3-Omni-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Omni-30B-A3B-WarpBit-T1.5) |
+| **`Qwen3-Coder-30B-A3B-WarpBit-T1.5`** | `1.50b` 128E Coder MoE | **`6.66 GiB`** | **`90.0%` Python `pass@1`** (`9/10`) · `19.84 tok/s` · **`8.53×` shrink** (8G GPU!) | [HF](https://huggingface.co/Jugan1996/Qwen3-Coder-30B-A3B-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/Qwen3-Coder-30B-A3B-WarpBit-T1.5) |
+| **`GLM-4.7-Flash-WarpBit-T1.5`** | `1.50b` 64E MLA+MoE | **`7.02 GiB`** | **`80.0%` Python `pass@1`** (`8/10`) · `14.38 tok/s` · **`7.93×` shrink** (8G GPU!) | [HF](https://huggingface.co/Jugan1996/GLM-4.7-Flash-WarpBit-T1.5) | [MS](https://modelscope.cn/models/jugan96/GLM-4.7-Flash-WarpBit-T1.5) |
 | **`Qwen-Image-2512-WarpBit-H4`** | `4.125b` H4-Chirp | `10.08 GiB` | `10.85 s/step` (`1024×1024`, crisp calligraphy) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-H4) |
 | **`Qwen-Image-2512-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.40 GiB`** | **`4.45 s/pass`** (`7.00G` peak, `cos 0.99996`) | [HF](https://huggingface.co/Jugan1996/Qwen-Image-2512-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/Qwen-Image-2512-WarpBit-T2.5) |
 | **`MiniMax-H3-Image-WarpBit-H4`** | `4.125b` H4-Chirp (24G) | `16.02 GiB` | `3.85×` shrink (`10.19%` RMSE, `99.75%` quantized, 24 GB fit) | [HF](https://huggingface.co/Jugan1996/MiniMax-H3-Image-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/MiniMax-H3-Image-WarpBit-H4) |
