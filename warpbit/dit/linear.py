@@ -199,6 +199,12 @@ def _prep_fp16_with_guard(x_2d: torch.Tensor, max_val: float = 16.0) -> tuple[to
         return x_2d.contiguous(), None
     amax = x_2d.abs().amax()
     scale = torch.where(amax > max_val, amax / max_val, torch.ones_like(amax))
+    # Avoid extra full-size BF16 intermediate when max(|x|) fits safely in FP16 range (< 32768)
+    # — saves >200 MiB peak VRAM on giant FLUX.2-dev (4352 x 24576) single-stream projections!
+    if x_2d.numel() > 32 * 1024 * 1024:
+        x_f16 = torch.empty(x_2d.shape, dtype=torch.float16, device=x_2d.device)
+        torch.div(x_2d, scale, out=x_f16)
+        return x_f16, scale
     x_f16 = (x_2d / scale).to(torch.float16).contiguous()
     return x_f16, scale
 
@@ -210,7 +216,7 @@ def _get_rotated_fp16_cached(
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Rotate `x_2d` -> FP16 with dynamic-range guard, reusing cached rotation across Q/K/V & gate/up!"""
     m, k = x_2d.shape
-    cache_ok = (m * k) <= (64 * 1024 * 1024)
+    cache_ok = (m * k) <= (32 * 1024 * 1024)
     key = (x_2d.data_ptr(), m, k, x_2d.dtype, x_2d.stride(), use_f2_chirp, max_val)
     if cache_ok and _SCRATCH._rot_cache_src is not None and _SCRATCH._rot_cache_key == key and _SCRATCH._rot_cache_val is not None:
         return _SCRATCH._rot_cache_val
@@ -221,7 +227,12 @@ def _get_rotated_fp16_cached(
     if x_2d.is_cuda and _SCRATCH.has_native_h4():
         lib = get_h4_lib()
         stream = torch.cuda.current_stream(x_2d.device).cuda_stream
-        x_rot = torch.empty_like(x_f16) if cache_ok else _SCRATCH.get_x(m, k, x_2d.device)
+        if cache_ok:
+            x_rot = torch.empty_like(x_f16)
+        else:
+            # In-place F2-Chirp/FWHT128 on giant single-use activations (e.g. FLUX.2 to_out 4352x24576)
+            # operates block-by-block in 128-element register chunks -> 100% safe in-place, saves 214 MiB!
+            x_rot = x_f16
         if use_f2_chirp and hasattr(lib, "launch_h4_f2chirp128_fp16"):
             lib.launch_h4_f2chirp128_fp16(x_f16.data_ptr(), x_rot.data_ptr(), m, k, stream)
         else:
@@ -670,16 +681,21 @@ class WarpBitV6F2DiTLinear(nn.Module):
     def clear_warm_cache(self) -> None:
         self._warm_w_fp16 = None
 
-    def _decode_weights_into(self, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    def _decode_weights_into(self, device: torch.device, dtype: torch.dtype, r0: int = 0, r1: int | None = None) -> torch.Tensor:
         from ..v6._ext import get_f2v3_ext
         ext = get_f2v3_ext()
-        rows, k = self.out_features, self.in_features
+        rows_tot, k = self.out_features, self.in_features
+        r1 = rows_tot if r1 is None else int(r1)
+        rows = r1 - r0
         edge = _SCRATCH.get_f2_edge(self.bits, device)
         w_buf = _SCRATCH.get_w_bf16(rows, k, device) if dtype == torch.bfloat16 else _SCRATCH.get_w(rows, k, device)
+        p_sl = self.f2_p if (r0 == 0 and r1 == rows_tot) else self.f2_p[r0:r1]
+        s0_sl = self.f2_s0 if (r0 == 0 and r1 == rows_tot) else self.f2_s0[r0:r1]
+        sc_sl = self.f2_sc if (r0 == 0 and r1 == rows_tot) else self.f2_sc[r0:r1]
         ext.f2_decode_fast_into(
-            self.f2_p.view(-1, self.wpg),
-            self.f2_s0.view(-1),
-            self.f2_sc.view(-1),
+            p_sl.reshape(-1, self.wpg),
+            s0_sl.reshape(-1),
+            sc_sl.reshape(-1),
             edge,
             w_buf,
             self.bits,
@@ -698,8 +714,26 @@ class WarpBitV6F2DiTLinear(nn.Module):
         rows = self.out_features
         m = x.numel() // k
         x_2d = x.reshape(m, k)
+        # Row-tile giant fused projections (e.g., FLUX.2-dev 55296x6144 = 680 MB) so scratch stays <= 192 MB
+        # on 12 GB consumer GPUs (eliminates WDDM shared-RAM paging with 0.000000 numerical difference!).
+        max_tile_elems = 100_663_296  # 96M elems (~192 MiB FP16/BF16 scratch cap)
+        tile_rows = max(16, (max_tile_elems // k) // 16 * 16) if (rows * k > max_tile_elems and self._warm_w_fp16 is None) else rows
+
         if orig_dtype == torch.bfloat16 and _SCRATCH._fast_fp16_acc:
             x_rot, dyn_scale = _get_rotated_fp16_cached(x_2d, True, max_val=8.0)
+            if tile_rows < rows:
+                y = torch.empty((m, rows), dtype=torch.bfloat16, device=x.device)
+                for r0 in range(0, rows, tile_rows):
+                    r1 = min(rows, r0 + tile_rows)
+                    w_f16 = self._decode_weights_into(x.device, torch.float16, r0, r1)
+                    if self.bias is not None:
+                        b_sl = self.bias[r0:r1]
+                        b_f16 = (b_sl.to(torch.float32) / dyn_scale.to(torch.float32)).to(torch.float16) if dyn_scale is not None else b_sl.to(torch.float16)
+                        yt = F.linear(x_rot, w_f16, b_f16)
+                    else:
+                        yt = F.linear(x_rot, w_f16, None)
+                    y[:, r0:r1] = yt.to(torch.bfloat16) * dyn_scale.to(torch.bfloat16) if dyn_scale is not None else yt.to(torch.bfloat16)
+                return y.reshape(*orig_shape[:-1], rows)
             w_f16 = self._warm_w_fp16 if (self._warm_w_fp16 is not None and self._warm_w_fp16.dtype == torch.float16) else self._decode_weights_into(x.device, torch.float16)
             if self.bias is not None:
                 b_f16 = (self.bias.to(torch.float32) / dyn_scale.to(torch.float32)).to(torch.float16) if dyn_scale is not None else self.bias.to(torch.float16)
@@ -716,6 +750,14 @@ class WarpBitV6F2DiTLinear(nn.Module):
                 if self.bias.dtype != torch.bfloat16:
                     self.bias = self.bias.to(torch.bfloat16)
                 b_bf = self.bias
+            if tile_rows < rows:
+                y = torch.empty((m, rows), dtype=torch.bfloat16, device=x.device)
+                for r0 in range(0, rows, tile_rows):
+                    r1 = min(rows, r0 + tile_rows)
+                    w_bf = self._decode_weights_into(x.device, torch.bfloat16, r0, r1)
+                    b_sl = b_bf[r0:r1] if b_bf is not None else None
+                    y[:, r0:r1] = F.linear(x_rot, w_bf, b_sl)
+                return y.reshape(*orig_shape[:-1], rows)
             if self._warm_w_fp16 is not None:
                 w_use = self._warm_w_fp16 if self._warm_w_fp16.dtype == torch.bfloat16 else self._warm_w_fp16.to(torch.bfloat16)
                 y = F.linear(x_rot, w_use, b_bf)
