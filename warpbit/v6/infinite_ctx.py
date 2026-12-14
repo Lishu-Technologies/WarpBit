@@ -299,10 +299,22 @@ class WarpInfF2LayerCache:
             return
         self.pid_to_t1_slot.pop(old_pid, None)
         if self.budget.tier2_mode == "pinned_ram":
-            kp_c = self.t1_kp[slot].to("cpu", non_blocking=False).pin_memory()
-            km_c = self.t1_km[slot].to("cpu", non_blocking=False).pin_memory()
-            vp_c = self.t1_vp[slot].to("cpu", non_blocking=False).pin_memory()
-            vm_c = self.t1_vm[slot].to("cpu", non_blocking=False).pin_memory()
+            # Avoid per-page hipHostMalloc handle exhaustion on AMD ROCm/DXG; gracefully fallback on CUDA
+            use_pin = getattr(torch.version, "hip", None) is None
+
+            def _to_host(t: torch.Tensor) -> torch.Tensor:
+                c = t.to("cpu", non_blocking=False)
+                if use_pin:
+                    try:
+                        return c.pin_memory()
+                    except RuntimeError:
+                        return c
+                return c
+
+            kp_c = _to_host(self.t1_kp[slot])
+            km_c = _to_host(self.t1_km[slot])
+            vp_c = _to_host(self.t1_vp[slot])
+            vm_c = _to_host(self.t1_vm[slot])
             self.t2_ram[old_pid] = (kp_c, km_c, vp_c, vm_c)
             self.tier2_spills += 1
         elif self.budget.tier2_mode == "nvme_pread" and self.t2_nvme is not None:
