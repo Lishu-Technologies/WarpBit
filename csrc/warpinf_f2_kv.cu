@@ -281,6 +281,7 @@ __global__ void warpinf_score_pages_kernel(
     const u16* __restrict__ k_mean,
     const u16* __restrict__ k_rad,
     float* __restrict__ scores_out,
+    float* __restrict__ scores_hq_out,
     int h_q,
     int h_kv,
     int n_pages,
@@ -344,6 +345,9 @@ __global__ void warpinf_score_pages_kernel(
             acc += q3 * m3 + alpha * fabsf(q3) * r3;
         }
         float s = warp_reduce_sum(acc) * inv_sqrt_d;
+        if (lane == 0 && scores_hq_out != nullptr) {
+            scores_hq_out[(size_t)(head_kv * gqa + g) * (size_t)n_pages + page] = s;
+        }
         best_score = fmaxf(best_score, s);
     }
 
@@ -617,7 +621,30 @@ void launch_warpinf_score_pages_fp16(
     const size_t smem_bytes = (size_t)gqa * head_dim * sizeof(float);
     dim3 grid((n_pages + 3) / 4, h_kv);
     warpinf_score_pages_kernel<<<grid, 128, smem_bytes, (wb_stream_t)stream_ptr>>>(
-        q_in, k_mean, k_rad, scores_out, h_q, h_kv, n_pages, head_dim, alpha, inv_sqrt_d
+        q_in, k_mean, k_rad, scores_out, nullptr, h_q, h_kv, n_pages, head_dim, alpha, inv_sqrt_d
+    );
+}
+
+void launch_warpinf_score_pages_per_hq_fp16(
+    const u16* q_in,
+    const u16* k_mean,
+    const u16* k_rad,
+    float* scores_max_out,
+    float* scores_hq_out,
+    int h_q,
+    int h_kv,
+    int n_pages,
+    int head_dim,
+    float alpha,
+    float inv_sqrt_d,
+    void* stream_ptr
+) {
+    if (n_pages <= 0) return;
+    const int gqa = h_q / h_kv;
+    const size_t smem_bytes = (size_t)gqa * head_dim * sizeof(float);
+    dim3 grid((n_pages + 3) / 4, h_kv);
+    warpinf_score_pages_kernel<<<grid, 128, smem_bytes, (wb_stream_t)stream_ptr>>>(
+        q_in, k_mean, k_rad, scores_max_out, scores_hq_out, h_q, h_kv, n_pages, head_dim, alpha, inv_sqrt_d
     );
 }
 

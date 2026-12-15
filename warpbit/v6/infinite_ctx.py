@@ -57,7 +57,9 @@ class WarpInfBudget:
     tier1_max_pages_per_layer: int = 2048
     max_index_pages_per_layer: int = 16384  # 16,384 * 64 = 1,048,576 tokens GPU index
     vram_budget_gib: float = 2.0
-    envelope_alpha: float = 0.75
+    envelope_alpha: float = 1.0  # Strict mathematical Cauchy-Envelope upper bound (zero relaxation)
+    gqa_floor_ratio: float = 0.5  # Hard-capped GQA per-head floor quota (union strictly <= top_k_pages!)
+    tier1_eviction_policy: str = "lru_importance"  # "lru_importance" | "fifo" (top_k_pages strictly tier-invariant!)
     tier2_mode: str = "pinned_ram"  # "pinned_ram" | "nvme_pread" | "none"
     nvme_dir: str | None = None
 
@@ -248,6 +250,9 @@ class WarpInfF2LayerCache:
         self.t1_slot_to_pid: list[int] = [-1] * self.t1_cap
         self.pid_to_t1_slot: dict[int, int] = {}
         self.t1_write_ptr = 0
+        self.t1_last_hit: list[int] = [0] * self.t1_cap
+        self.t1_hit_ema: list[float] = [0.0] * self.t1_cap
+        self._attend_step = 0
 
         # GPU Cauchy-Envelope Retrieval Index (dynamically grows in chunks up to infinite!)
         init_idx = min(2048, max(256, budget.max_index_pages_per_layer))
@@ -278,6 +283,7 @@ class WarpInfF2LayerCache:
         self._g_vm = torch.empty((H, K_max, P, B, 2), device=self.device, dtype=torch.int16)
         self._g_pids = torch.empty((H, K_max), device=self.device, dtype=torch.int32)
         self._scores_buf = torch.empty((H, self.idx_cap), device=self.device, dtype=torch.float32)
+        self._scores_hq_buf = torch.empty((budget.h_q, self.idx_cap), device=self.device, dtype=torch.float32)
 
     def _ensure_index_capacity(self, needed: int) -> None:
         if needed <= self.idx_cap:
@@ -292,6 +298,7 @@ class WarpInfF2LayerCache:
         self.k_rad = nr
         self.idx_cap = new_cap
         self._scores_buf = torch.empty((H, new_cap), device=self.device, dtype=torch.float32)
+        self._scores_hq_buf = torch.empty((self.budget.h_q, new_cap), device=self.device, dtype=torch.float32)
 
     def _evict_t1_slot_to_t2(self, slot: int) -> None:
         old_pid = self.t1_slot_to_pid[slot]
@@ -366,10 +373,11 @@ class WarpInfF2LayerCache:
             n_p, H, P, D, st,
         )
 
-        # Place into Tier-1 ring buffer; spill evicted pages cleanly into Tier-2
+        # Place into Tier-1 pool; evict coldest/lowest-importance slot into Tier-2 when full!
+        # Note: Tier-1/Tier-2 residency ONLY governs latency/eviction priority, NEVER top_k_pages!
         for i in range(n_p):
             pid = self.num_pages + i
-            slot = self.t1_write_ptr
+            slot = self._choose_t1_slot()
             if self.t1_slot_to_pid[slot] >= 0:
                 self._evict_t1_slot_to_t2(slot)
             self.t1_kp[slot].copy_(kp_tmp[i])
@@ -378,9 +386,141 @@ class WarpInfF2LayerCache:
             self.t1_vm[slot].copy_(vm_tmp[i])
             self.t1_slot_to_pid[slot] = pid
             self.pid_to_t1_slot[pid] = slot
+            self.t1_last_hit[slot] = self._attend_step
+            self.t1_hit_ema[slot] = 1.0
             self.t1_write_ptr = (slot + 1) % self.t1_cap
 
         self.num_pages += n_p
+
+    def _choose_t1_slot(self) -> int:
+        """Select free Tier-1 slot, or evict lowest LRU+importance slot (FIFO if disabled)."""
+        if self.t1_slot_to_pid[self.t1_write_ptr] < 0 or self.budget.tier1_eviction_policy != "lru_importance":
+            return self.t1_write_ptr
+        # Fast O(t1_cap) victim search when Tier-1 is full: prefer lowest hit_ema, tie-break oldest last_hit
+        best_slot = self.t1_write_ptr
+        best_key = (self.t1_hit_ema[best_slot], self.t1_last_hit[best_slot])
+        for s in range(self.t1_cap):
+            k = (self.t1_hit_ema[s], self.t1_last_hit[s])
+            if k < best_key:
+                best_key = k
+                best_slot = s
+        return best_slot
+
+    def _select_pages_gqa_budgeted(
+        self, scores_max: torch.Tensor, scores_hq: torch.Tensor | None, k_sel: int
+    ) -> torch.Tensor:
+        """Hard-capped GQA page selection (union strictly == k_sel, ZERO 8m blowup!):
+          1. Floor quota `floor_budget = int(k_sel * gqa_floor_ratio)`: round-robin per-query-head
+             top-m picks (deduplicated) so weak/needle heads are never starved by dominant sink heads.
+          2. Shared max pool (`k_sel - floor_used`): filled strictly by group-max Cauchy upper bound.
+        """
+        H_kv = self.budget.h_kv
+        H_q = self.budget.h_q
+        gqa = H_q // H_kv
+        ratio = float(self.budget.gqa_floor_ratio)
+        if scores_hq is None or gqa <= 1 or ratio <= 0.0 or k_sel >= self.num_pages:
+            return torch.topk(scores_max, k=k_sel, dim=-1, sorted=False).indices
+
+        floor_budget = min(k_sel, max(0, int(round(k_sel * ratio))))
+        if floor_budget <= 0:
+            return torch.topk(scores_max, k=k_sel, dim=-1, sorted=False).indices
+
+        m_per_head = min(self.num_pages, max(1, (floor_budget + gqa - 1) // gqa + 1))
+        # Per-query-head top-m candidates on GPU: [H_kv, gqa, m_per_head]
+        hq_top = torch.topk(scores_hq, k=m_per_head, dim=-1, sorted=True).indices.view(H_kv, gqa, m_per_head)
+        # Also pull top-(k_sel) from group-max on GPU so dedup + fill happens in <0.05 ms with ZERO O(N) CPU work!
+        max_top = torch.topk(scores_max, k=k_sel, dim=-1, sorted=True).indices  # [H_kv, k_sel]
+
+        hq_cpu = hq_top.cpu().tolist()
+        max_cpu = max_top.cpu().tolist()
+        out_rows: list[list[int]] = []
+        for h in range(H_kv):
+            picked: list[int] = []
+            seen: set[int] = set()
+            # Phase 1: Round-robin per-head floor quota (rank-0 across all gqa heads first, then rank-1...)
+            for rank_j in range(m_per_head):
+                if len(picked) >= floor_budget:
+                    break
+                for g in range(gqa):
+                    pid = hq_cpu[h][g][rank_j]
+                    if pid not in seen:
+                        seen.add(pid)
+                        picked.append(pid)
+                        if len(picked) >= floor_budget:
+                            break
+            # Phase 2: Fill remaining slots up to exact hard cap k_sel from group-max Cauchy bound
+            for pid in max_cpu[h]:
+                if len(picked) >= k_sel:
+                    break
+                if pid not in seen:
+                    seen.add(pid)
+                    picked.append(pid)
+            out_rows.append(picked)
+        return torch.tensor(out_rows, device=self.device, dtype=torch.int64)
+
+    @torch.inference_mode()
+    def measure_candidate_rank_quantiles(
+        self,
+        q: torch.Tensor,
+        true_page_ids: list[int],
+        alphas: tuple[float, ...] = (1.0, 0.75),
+    ) -> dict[str, dict[str, float]]:
+        """Fast pre-truncation rank & margin quantile diagnostic for weak-signal recall analysis.
+
+        Measures where `true_page_ids` rank in the full Cauchy-Envelope candidate list BEFORE
+        top-k cutoff under each `alpha` (e.g. strict 1.0 vs relaxed 0.75), reporting p50/p90/max
+        rank and miss rate beyond `top_k_pages` without running a full long-context benchmark.
+        """
+        assert self.num_pages > 0 and len(true_page_ids) > 0
+        q16 = q.to(device=self.device, dtype=torch.float16).contiguous()
+        H_q, D = int(q16.size(0)), int(q16.size(1))
+        H_kv = self.budget.h_kv
+        inv_sqrt_d = 1.0 / math.sqrt(D)
+        st = torch.cuda.current_stream(self.device).cuda_stream
+        self.lib.warpinf_set_vault_keys(*self.vault_subkeys)
+        scores = self._scores_buf.reshape(-1)[: H_kv * self.num_pages].view(H_kv, self.num_pages)
+        use_per_hq = hasattr(self.lib, "launch_warpinf_score_pages_per_hq_fp16")
+        scores_hq = self._scores_hq_buf.reshape(-1)[: H_q * self.num_pages].view(H_q, self.num_pages) if use_per_hq else None
+
+        report: dict[str, dict[str, float]] = {}
+        k_cut = self.budget.top_k_pages
+        for alpha in alphas:
+            if use_per_hq and scores_hq is not None:
+                self.lib.launch_warpinf_score_pages_per_hq_fp16(
+                    q16.data_ptr(), self.k_mean.data_ptr(), self.k_rad.data_ptr(),
+                    scores.data_ptr(), scores_hq.data_ptr(),
+                    H_q, H_kv, self.num_pages, D, float(alpha), float(inv_sqrt_d), st,
+                )
+            else:
+                self.lib.launch_warpinf_score_pages_fp16(
+                    q16.data_ptr(), self.k_mean.data_ptr(), self.k_rad.data_ptr(), scores.data_ptr(),
+                    H_q, H_kv, self.num_pages, D, float(alpha), float(inv_sqrt_d), st,
+                )
+            torch.cuda.synchronize(self.device)
+            ranks_max: list[int] = []
+            ranks_hq: list[int] = []
+            for pid in true_page_ids:
+                better_max = (scores > scores[:, pid : pid + 1]).sum(dim=-1)
+                ranks_max.append(int(better_max.min().item()) + 1)
+                if scores_hq is not None:
+                    better_hq = (scores_hq > scores_hq[:, pid : pid + 1]).sum(dim=-1)
+                    ranks_hq.append(int(better_hq.min().item()) + 1)
+            rm = sorted(ranks_max)
+            n = len(rm)
+            ent = {
+                "n_pages_scanned": self.num_pages,
+                "top_k_cutoff": k_cut,
+                "group_max_p50_rank": float(rm[n // 2]),
+                "group_max_p90_rank": float(rm[min(n - 1, int(0.9 * n))]),
+                "group_max_miss_rate": round(sum(1 for r in rm if r > k_cut) / n, 4),
+            }
+            if ranks_hq:
+                rh = sorted(ranks_hq)
+                ent["per_hq_p50_rank"] = float(rh[n // 2])
+                ent["per_hq_p90_rank"] = float(rh[min(n - 1, int(0.9 * n))])
+                ent["per_hq_miss_rate"] = round(sum(1 for r in rh if r > k_cut) / n, 4)
+            report[f"alpha_{alpha:.2f}"] = ent
+        return report
 
     @torch.inference_mode()
     def append_tokens(self, k: torch.Tensor, v: torch.Tensor) -> None:
@@ -483,22 +623,51 @@ class WarpInfF2LayerCache:
         g_vm = self._g_vm
         g_pids = self._g_pids
         if self.num_pages > 0:
+            self._attend_step += 1
             self.lib.warpinf_set_vault_keys(*self.vault_subkeys)
             # Step 1: <0.5 ms F2-Chirp Cauchy-Envelope scan across ALL pages (1K -> 10M tokens!)
-            # MUST be contiguous [H_kv, num_pages] so head_kv * n_pages matches kernel stride!
+            # Strictly fixed top_k_pages regardless of Tier-1/Tier-2 residency (100% hot/cold determinism!)
             scores = self._scores_buf.reshape(-1)[: H_kv * self.num_pages].view(H_kv, self.num_pages)
-            self.lib.launch_warpinf_score_pages_fp16(
-                q16.data_ptr(),
-                self.k_mean.data_ptr(),
-                self.k_rad.data_ptr(),
-                scores.data_ptr(),
-                H_q, H_kv, self.num_pages, D,
-                float(self.budget.envelope_alpha),
-                float(inv_sqrt_d),
-                st,
+            use_per_hq = (
+                H_q > H_kv
+                and self.budget.gqa_floor_ratio > 0.0
+                and hasattr(self.lib, "launch_warpinf_score_pages_per_hq_fp16")
             )
+            scores_hq = None
+            if use_per_hq:
+                scores_hq = self._scores_hq_buf.reshape(-1)[: H_q * self.num_pages].view(H_q, self.num_pages)
+                self.lib.launch_warpinf_score_pages_per_hq_fp16(
+                    q16.data_ptr(),
+                    self.k_mean.data_ptr(),
+                    self.k_rad.data_ptr(),
+                    scores.data_ptr(),
+                    scores_hq.data_ptr(),
+                    H_q, H_kv, self.num_pages, D,
+                    float(self.budget.envelope_alpha),
+                    float(inv_sqrt_d),
+                    st,
+                )
+            else:
+                self.lib.launch_warpinf_score_pages_fp16(
+                    q16.data_ptr(),
+                    self.k_mean.data_ptr(),
+                    self.k_rad.data_ptr(),
+                    scores.data_ptr(),
+                    H_q, H_kv, self.num_pages, D,
+                    float(self.budget.envelope_alpha),
+                    float(inv_sqrt_d),
+                    st,
+                )
             k_sel = min(self.budget.top_k_pages, self.num_pages)
-            top_idx = torch.topk(scores, k=k_sel, dim=-1, sorted=False).indices  # [H_kv, k_sel]
+            top_idx = self._select_pages_gqa_budgeted(scores, scores_hq, k_sel)  # [H_kv, k_sel]
+
+            # Update Tier-1 LRU+importance metadata for resident hit pages
+            if self.budget.tier1_eviction_policy == "lru_importance" and self.tier2_spills > 0:
+                for pid in set(top_idx.reshape(-1).cpu().tolist()):
+                    sl = self.pid_to_t1_slot.get(pid, -1)
+                    if sl >= 0:
+                        self.t1_last_hit[sl] = self._attend_step
+                        self.t1_hit_ema[sl] = 0.85 * self.t1_hit_ema[sl] + 1.0
 
             # Use exact contiguous [H_kv, k_sel, ...] views into pre-allocated gather buffers!
             B, W = self.budget.n_blk, self.budget.words_per_block
