@@ -568,6 +568,213 @@ __global__ void h4_reduce_fp16_kernel(
     y[i] = h4_f16(v);
 }
 
+// Native Direct-BF16 H4 GEMV (ZERO BF16<->FP16 cast kernels, 1-shift BF16->F32, low-VGPR B=1 prefetch!)
+template <int WARPS, int RT>
+__global__ void __launch_bounds__(WARPS * 32)
+h4_project_bf16_kernel(
+    const uint4* __restrict__ q_tiled,
+    const u16* __restrict__ scales,
+    const u32* __restrict__ x_bf16x2,
+    u16* __restrict__ y_bf16,
+    float* __restrict__ tmp,
+    int rows, int k, int batch, int split
+) {
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    const int g = lane >> 2, t = lane & 3;
+    const int tile_rows = 16 * WARPS * RT;
+    const int row_blocks = (rows + tile_rows - 1) / tile_rows;
+    const int tile = blockIdx.x % row_blocks;
+    const int part = blockIdx.x / row_blocks;
+
+    const int rt_base = (tile * WARPS + warp) * RT;
+    const int k_pairs = k >> 1;
+    const int groups = k >> 7;
+    const int start = (groups * part) / split;
+    const int end = (groups * (part + 1)) / split;
+    if (start >= end) return;
+
+    int r0_arr[RT], r1_arr[RT];
+    bool ok_arr[RT];
+#pragma unroll
+    for (int rt_i = 0; rt_i < RT; ++rt_i) {
+        r0_arr[rt_i] = (rt_base + rt_i) * 16 + g;
+        r1_arr[rt_i] = r0_arr[rt_i] + 8;
+        ok_arr[rt_i] = (r1_arr[rt_i] < rows);
+    }
+
+    if (batch == 1) {
+        float acc0[RT], acc1[RT];
+        uint4 qn0[RT], qn1[RT];
+        float sn0[RT], sn1[RT];
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            acc0[rt_i] = 0.0f;
+            acc1[rt_i] = 0.0f;
+            if (ok_arr[rt_i]) {
+                const size_t blk = (size_t)(rt_base + rt_i) * groups + start;
+                qn0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                qn1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                sn0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + start]);
+                sn1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + start]);
+            }
+        }
+        for (int grp = start; grp < end; ++grp) {
+            uint4 q0[RT], q1[RT];
+            float s0[RT], s1[RT];
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                q0[rt_i] = qn0[rt_i]; q1[rt_i] = qn1[rt_i];
+                s0[rt_i] = sn0[rt_i]; s1[rt_i] = sn1[rt_i];
+            }
+            if (grp + 1 < end) {
+#pragma unroll
+                for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                    if (ok_arr[rt_i]) {
+                        const size_t blk = (size_t)(rt_base + rt_i) * groups + (grp + 1);
+                        qn0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                        qn1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                        sn0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + (grp + 1)]);
+                        sn1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + (grp + 1)]);
+                    }
+                }
+            }
+            const int x_off = ((grp << 7) + (t << 5)) >> 1;
+            const u32* xp = x_bf16x2 + x_off;
+            uint4 xv[4];
+            xv[0] = *reinterpret_cast<const uint4*>(xp + 0);
+            xv[1] = *reinterpret_cast<const uint4*>(xp + 4);
+            xv[2] = *reinterpret_cast<const uint4*>(xp + 8);
+            xv[3] = *reinterpret_cast<const uint4*>(xp + 12);
+            float xf[32];
+#pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                xf[c * 8 + 0] = wb_bf16_u16_to_f32((u16)(xv[c].x & 0xFFFFu));
+                xf[c * 8 + 1] = wb_bf16_u16_to_f32((u16)(xv[c].x >> 16));
+                xf[c * 8 + 2] = wb_bf16_u16_to_f32((u16)(xv[c].y & 0xFFFFu));
+                xf[c * 8 + 3] = wb_bf16_u16_to_f32((u16)(xv[c].y >> 16));
+                xf[c * 8 + 4] = wb_bf16_u16_to_f32((u16)(xv[c].z & 0xFFFFu));
+                xf[c * 8 + 5] = wb_bf16_u16_to_f32((u16)(xv[c].z >> 16));
+                xf[c * 8 + 6] = wb_bf16_u16_to_f32((u16)(xv[c].w & 0xFFFFu));
+                xf[c * 8 + 7] = wb_bf16_u16_to_f32((u16)(xv[c].w >> 16));
+            }
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                if (!ok_arr[rt_i]) continue;
+                float d0 = h4_dot_u32_f8(q0[rt_i].x, xf + 0) + h4_dot_u32_f8(q0[rt_i].y, xf + 8)
+                         + h4_dot_u32_f8(q0[rt_i].z, xf + 16) + h4_dot_u32_f8(q0[rt_i].w, xf + 24);
+                float d1 = h4_dot_u32_f8(q1[rt_i].x, xf + 0) + h4_dot_u32_f8(q1[rt_i].y, xf + 8)
+                         + h4_dot_u32_f8(q1[rt_i].z, xf + 16) + h4_dot_u32_f8(q1[rt_i].w, xf + 24);
+                acc0[rt_i] = fmaf(s0[rt_i], d0, acc0[rt_i]);
+                acc1[rt_i] = fmaf(s1[rt_i], d1, acc1[rt_i]);
+            }
+        }
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            if (!ok_arr[rt_i]) continue;
+            float v0 = acc0[rt_i], v1 = acc1[rt_i];
+            v0 += WB_SHFL_DOWN_W(v0, 2, 4);
+            v0 += WB_SHFL_DOWN_W(v0, 1, 4);
+            v1 += WB_SHFL_DOWN_W(v1, 2, 4);
+            v1 += WB_SHFL_DOWN_W(v1, 1, 4);
+            if (t == 0) {
+                const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
+                if (split == 1) {
+                    y_bf16[r0] = wb_f32_to_bf16_u16(v0);
+                    y_bf16[r1] = wb_f32_to_bf16_u16(v1);
+                } else {
+                    tmp[(size_t)part * rows + r0] = v0;
+                    tmp[(size_t)part * rows + r1] = v1;
+                }
+            }
+        }
+    } else {
+        float acc0[RT][8];
+        float acc1[RT][8];
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+#pragma unroll
+            for (int b = 0; b < 8; ++b) { acc0[rt_i][b] = 0.0f; acc1[rt_i][b] = 0.0f; }
+        }
+        for (int grp = start; grp < end; ++grp) {
+            uint4 q0[RT], q1[RT];
+            float s0[RT], s1[RT];
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                if (ok_arr[rt_i]) {
+                    const size_t blk = (size_t)(rt_base + rt_i) * groups + grp;
+                    q0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                    q1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                    s0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + grp]);
+                    s1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + grp]);
+                }
+            }
+            const int x_off = ((grp << 7) + (t << 5)) >> 1;
+            for (int b = 0; b < batch; ++b) {
+                const u32* xp = x_bf16x2 + (size_t)b * k_pairs + x_off;
+                uint4 xv[4];
+                xv[0] = *reinterpret_cast<const uint4*>(xp + 0);
+                xv[1] = *reinterpret_cast<const uint4*>(xp + 4);
+                xv[2] = *reinterpret_cast<const uint4*>(xp + 8);
+                xv[3] = *reinterpret_cast<const uint4*>(xp + 12);
+                float xf[32];
+#pragma unroll
+                for (int c = 0; c < 4; ++c) {
+                    xf[c * 8 + 0] = wb_bf16_u16_to_f32((u16)(xv[c].x & 0xFFFFu));
+                    xf[c * 8 + 1] = wb_bf16_u16_to_f32((u16)(xv[c].x >> 16));
+                    xf[c * 8 + 2] = wb_bf16_u16_to_f32((u16)(xv[c].y & 0xFFFFu));
+                    xf[c * 8 + 3] = wb_bf16_u16_to_f32((u16)(xv[c].y >> 16));
+                    xf[c * 8 + 4] = wb_bf16_u16_to_f32((u16)(xv[c].z & 0xFFFFu));
+                    xf[c * 8 + 5] = wb_bf16_u16_to_f32((u16)(xv[c].z >> 16));
+                    xf[c * 8 + 6] = wb_bf16_u16_to_f32((u16)(xv[c].w & 0xFFFFu));
+                    xf[c * 8 + 7] = wb_bf16_u16_to_f32((u16)(xv[c].w >> 16));
+                }
+#pragma unroll
+                for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                    if (!ok_arr[rt_i]) continue;
+                    float d0 = h4_dot_u32_f8(q0[rt_i].x, xf + 0) + h4_dot_u32_f8(q0[rt_i].y, xf + 8)
+                             + h4_dot_u32_f8(q0[rt_i].z, xf + 16) + h4_dot_u32_f8(q0[rt_i].w, xf + 24);
+                    float d1 = h4_dot_u32_f8(q1[rt_i].x, xf + 0) + h4_dot_u32_f8(q1[rt_i].y, xf + 8)
+                             + h4_dot_u32_f8(q1[rt_i].z, xf + 16) + h4_dot_u32_f8(q1[rt_i].w, xf + 24);
+                    acc0[rt_i][b] = fmaf(s0[rt_i], d0, acc0[rt_i][b]);
+                    acc1[rt_i][b] = fmaf(s1[rt_i], d1, acc1[rt_i][b]);
+                }
+            }
+        }
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            if (!ok_arr[rt_i]) continue;
+            const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
+            for (int b = 0; b < batch; ++b) {
+                float v0 = acc0[rt_i][b], v1 = acc1[rt_i][b];
+                v0 += WB_SHFL_DOWN_W(v0, 2, 4);
+                v0 += WB_SHFL_DOWN_W(v0, 1, 4);
+                v1 += WB_SHFL_DOWN_W(v1, 2, 4);
+                v1 += WB_SHFL_DOWN_W(v1, 1, 4);
+                if (t == 0) {
+                    if (split == 1) {
+                        y_bf16[(size_t)b * rows + r0] = wb_f32_to_bf16_u16(v0);
+                        y_bf16[(size_t)b * rows + r1] = wb_f32_to_bf16_u16(v1);
+                    } else {
+                        tmp[((size_t)part * batch + b) * rows + r0] = v0;
+                        tmp[((size_t)part * batch + b) * rows + r1] = v1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+__global__ void h4_reduce_bf16_kernel(
+    const float* __restrict__ tmp, u16* __restrict__ y, int rows, int batch, int split
+) {
+    const size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t n = (size_t)rows * batch;
+    if (i >= n) return;
+    float v = 0.0f;
+    for (int p = 0; p < split; ++p) v += tmp[(size_t)p * n + i];
+    y[i] = wb_f32_to_bf16_u16(v);
+}
+
 // Fast decode from coalesced tiled INT4 -> row-major FP16 for cuBLAS prefill (zero LUT!)
 __global__ void h4_decode_from_tiled_fp16_kernel(
     const uint4* __restrict__ q_tiled,
@@ -732,6 +939,31 @@ void launch_h4_project_fp16(
     if (split > 1) {
         const size_t n = (size_t)rows * batch;
         h4_reduce_fp16_kernel<<<(int)((n + 255) / 256), 256, 0, stream>>>(tmp, y, rows, batch, split);
+    }
+}
+
+void launch_h4_project_bf16(
+    const uint4* q_tiled, const u16* s, const u16* x_bf16, u16* y_bf16, float* tmp,
+    int rows, int k, int batch, int split, int warps, int rt, void* stream_ptr
+) {
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
+    const int tile_rows = 16 * warps * rt;
+    const int row_blocks = (rows + tile_rows - 1) / tile_rows;
+    const int grid = row_blocks * split;
+    const int block = warps * 32;
+    const u32* x32 = reinterpret_cast<const u32*>(x_bf16);
+    if (rt == 2) {
+        if (warps == 8) h4_project_bf16_kernel<8, 2><<<grid, block, 0, stream>>>(q_tiled, s, x32, y_bf16, tmp, rows, k, batch, split);
+        else if (warps == 4) h4_project_bf16_kernel<4, 2><<<grid, block, 0, stream>>>(q_tiled, s, x32, y_bf16, tmp, rows, k, batch, split);
+        else h4_project_bf16_kernel<2, 2><<<grid, block, 0, stream>>>(q_tiled, s, x32, y_bf16, tmp, rows, k, batch, split);
+    } else {
+        if (warps == 8) h4_project_bf16_kernel<8, 1><<<grid, block, 0, stream>>>(q_tiled, s, x32, y_bf16, tmp, rows, k, batch, split);
+        else if (warps == 4) h4_project_bf16_kernel<4, 1><<<grid, block, 0, stream>>>(q_tiled, s, x32, y_bf16, tmp, rows, k, batch, split);
+        else h4_project_bf16_kernel<2, 1><<<grid, block, 0, stream>>>(q_tiled, s, x32, y_bf16, tmp, rows, k, batch, split);
+    }
+    if (split > 1) {
+        const size_t n = (size_t)rows * batch;
+        h4_reduce_bf16_kernel<<<(int)((n + 255) / 256), 256, 0, stream>>>(tmp, y_bf16, rows, batch, split);
     }
 }
 
