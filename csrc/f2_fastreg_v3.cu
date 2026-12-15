@@ -1934,7 +1934,8 @@ static void launch_moe_gu_swiglu_lanes(
     size_t x_smem = (size_t)n_groups * 128u * 4u;
     size_t full_smem = (size_t)(1024 << BITS) * 4u + x_smem;
 #if WARPBIT_HIP
-    constexpr size_t MAX_SAFE_SMEM = 65536u;
+    // Keep LDS <= 28 KB on AMD RDNA 3/4 & Hygon DCU so >=2 blocks/WGP stay resident (BITS>=3 uses L1/L2 edge_u32!)
+    constexpr size_t MAX_SAFE_SMEM = 28672u;
 #else
     constexpr size_t MAX_SAFE_SMEM = 98304u;
 #endif
@@ -1965,7 +1966,8 @@ static void launch_moe_dn_weighted_lanes(
     size_t x_smem = (size_t)n_groups * 128u * 4u;
     size_t full_smem = (size_t)(1024 << BITS) * 4u + x_smem;
 #if WARPBIT_HIP
-    constexpr size_t MAX_SAFE_SMEM = 65536u;
+    // Keep LDS <= 28 KB on AMD RDNA 3/4 & Hygon DCU so >=2 blocks/WGP stay resident (BITS>=3 uses L1/L2 edge_u32!)
+    constexpr size_t MAX_SAFE_SMEM = 28672u;
 #else
     constexpr size_t MAX_SAFE_SMEM = 98304u;
 #endif

@@ -81,6 +81,11 @@ def get_h4_lib() -> ctypes.CDLL:
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
         ]
+        if hasattr(lib, "launch_bf16_gemv_b1"):
+            lib.launch_bf16_gemv_b1.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
         _LIB_H4 = lib
     return _LIB_H4
 
