@@ -16,7 +16,7 @@
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#installation--quick-start)
 
-[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (24 Checkpoints)**](#pre-quantized-v06-checkpoints-24-models) | [**5-Arch GPU Matrix (NVIDIA + AMD)**](#verified-gpu-architecture-compatibility) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (27 Checkpoints)**](#pre-quantized-v06-checkpoints-24-consumer--3-hbm-flagships) | [**5-Arch GPU Matrix (NVIDIA + AMD)**](#verified-gpu-architecture-compatibility) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -169,9 +169,11 @@ with warpbit_sage_sdpa_context(enabled=True):  # Pure-Triton INT8-QK + FP16acc-P
 
 ---
 
-## Pre-Quantized v0.6 Checkpoints (24 Models)
+## Pre-Quantized v0.6 Checkpoints (24 Consumer + 3 HBM Flagships)
 
-All 24 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
+### A. Consumer-GPU Checkpoints (24 Models · 8–24 GB VRAM)
+
+All 24 consumer checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**:
 
 | Model | Track / Format | GPU VRAM | Verified Live GPU Result (RTX 3060 12G / RTX 4090 24G) | HuggingFace | ModelScope |
 | :--- | :---: | :---: | :--- | :---: | :---: |
@@ -199,6 +201,14 @@ All 24 checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6** builds
 | **`LTX-2-19B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.22 GiB`** | **`4.30 s/pass`** (`6.86G` peak, **`3.37×`** vs v0.2) | [HF](https://huggingface.co/Jugan1996/LTX-2-19B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2-19B-WarpBit-T2.5) |
 | **`LTX-2.5-22B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `9.77 GiB` | **RTX 4090 `0.91 s/pass`** (`10.40G` peak, Vid `0.9965` / Aud `0.99994`) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-H4) |
 | **`LTX-2.5-22B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.48 GiB`** | **`4.32 s/pass`** (`7.16G` peak, **`5.53×` shrink**, 8 GB ready!) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-T2.5) |
+
+### B. Data-Center HBM Single-Card Sweet-Spot Flagships (3 Models · 125B–328B MoE)
+
+| Model | Track / Format | GPU HBM Weights | Verified Telemetry & Single-Card HBM Fit | HuggingFace |
+| :--- | :---: | :---: | :--- | :---: |
+| **`Qwen3.5-122B-A10B-WarpBit-T1.5`** *(125B, 256E)* | `1.50b` 1024S + H4 | **`27.75 GiB`** *(from `233G`, `8.4×`)* | **Live A100-40GB Verified**: `27.78 GiB` resident, `0` NaN, **`11.79 ms/tok`** 48L MoE (`8.87 dB` SQNR) · Fits **Ascend 32G / A100 40G / AMD 55G / DCU 64G** | [HF](https://huggingface.co/Jugan1996/Qwen3.5-122B-A10B-WarpBit-T1.5) |
+| **`Qwen3.8-Flash-Next-WarpBit-T2.0`** *(185B, 512E)* | `2.00b` 1024S + CPU-PLE | **`36.29 GiB`** *(+ `26.82G` CPU-PLE)* | Near-lossless **`11.83 dB`** SQNR (`SwiGLU Cos 0.911`, `0.00 GiB` GPU PLE) · Fits **A100 40G / L40S 48G / AMD 55G / DCU 64G / H100 80G** | [HF](https://huggingface.co/Jugan1996/Qwen3.8-Flash-Next-WarpBit-T2.0) |
+| **`GLM-5.3-Flash-WarpBit-T1.5`** *(328B, 288E)* | `1.50b` 1024S + H4 | **`68.67 GiB`** *(from `306G` FP8 / `611G` BF16)* | **`8.87 dB`** SQNR across 43 MoE layers (L0–L2 Dense `@H4`) · Fits **NVIDIA A100/H100 80G / RTX PRO 6000 96G / MI300X / 2×DCU 64G** | [HF](https://huggingface.co/Jugan1996/GLM-5.3-Flash-WarpBit-T1.5) |
 
 ---
 
