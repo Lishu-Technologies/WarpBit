@@ -1457,7 +1457,7 @@ void f2_decode_T_rows_fp16_into(
 //       - n_groups > 16:                               32 lanes/row -> 1 row/warp  (100% active!)
 //     Also caches x_vec in SMEM + supports multi-token speculative verification (K_tot = T * TopK)!
 // ==============================================================================
-template <int BITS, int LANES_PER_ROW>
+template <int BITS, int LANES_PER_ROW, bool USE_SMEM_EDGE>
 __global__ void f2_moe_gemv_v5_fp16_kernel(
     const uint32_t* __restrict__ packed_3d, // [E, M, n_groups, WPG]
     const int16_t* __restrict__ s0_3d,      // [E, M, n_groups]
@@ -1476,14 +1476,21 @@ __global__ void f2_moe_gemv_v5_fp16_kernel(
     constexpr float IH_SCALE = 0.1084652289f;
 
     extern __shared__ uint32_t smem_buf[];
-    uint32_t* s_edge = smem_buf;
-    float* s_x = reinterpret_cast<float*>(s_edge + EDGE_N); // [n_groups * 128]
-
+    const uint32_t* edge_lut;
+    float* s_x;
     int tid = threadIdx.x;
-    const uint4* edge_v4 = reinterpret_cast<const uint4*>(edge_u32);
-    uint4* s_edge_v4 = reinterpret_cast<uint4*>(s_edge);
-    #pragma unroll 4
-    for (int i = tid; i < EDGE_V4; i += THREADS) s_edge_v4[i] = edge_v4[i];
+    if constexpr (USE_SMEM_EDGE) {
+        uint32_t* s_edge = smem_buf;
+        s_x = reinterpret_cast<float*>(s_edge + EDGE_N); // [n_groups * 128]
+        const uint4* edge_v4 = reinterpret_cast<const uint4*>(edge_u32);
+        uint4* s_edge_v4 = reinterpret_cast<uint4*>(s_edge);
+        #pragma unroll 4
+        for (int i = tid; i < EDGE_V4; i += THREADS) s_edge_v4[i] = edge_v4[i];
+        edge_lut = s_edge;
+    } else {
+        s_x = reinterpret_cast<float*>(smem_buf);        // [n_groups * 128] only (fits <64KB AMD/Hygon LDS!)
+        edge_lut = edge_u32;                             // L1/L2 cached on AMD/Hygon!
+    }
 
     int k_idx = blockIdx.y;
     int e_id = (int)topk_ids[k_idx];
@@ -1517,7 +1524,7 @@ __global__ void f2_moe_gemv_v5_fp16_kernel(
             #pragma unroll 4
             for (int t = 0; t < 64; ++t) {
                 int u = unpack_sym<BITS>(words, t);
-                uint32_t ev = s_edge[(s << BITS) | u];
+                uint32_t ev = edge_lut[(s << BITS) | u];
                 s = (int)(ev & 0x3FFu);
                 float q0 = (float)(((int32_t)ev << 8) >> 24);
                 float q1 = (float)((int32_t)ev >> 24);
@@ -1540,18 +1547,31 @@ static void launch_moe_v5_lanes(
     const half* x_ptr, const int64_t* ids_ptr, const uint32_t* e_ptr, half* y_ptr,
     int M, int n_groups, int K_tot, int x_stride_div
 ) {
-    size_t smem_bytes = (size_t)(1024 << BITS) * 4u + (size_t)n_groups * 128u * 4u;
-    static size_t max_set = 0;
-    if (smem_bytes > max_set) {
-        WB_FUNC_SET_MAX_SMEM((f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW>), smem_bytes);
-        max_set = smem_bytes;
-    }
+    size_t x_smem_bytes = (size_t)n_groups * 128u * 4u;
+    size_t full_smem_bytes = (size_t)(1024 << BITS) * 4u + x_smem_bytes;
+#if WARPBIT_HIP
+    constexpr size_t MAX_SAFE_SMEM = 65536u; // AMD ROCm & Hygon DCU fixed 64 KB LDS/CU
+#else
+    constexpr size_t MAX_SAFE_SMEM = 98304u; // NVIDIA Ampere/Ada/Hopper/Blackwell
+#endif
     constexpr int ROWS_PER_BLK = (256 / LANES_PER_ROW) * 2;
     dim3 grid((M + ROWS_PER_BLK - 1) / ROWS_PER_BLK, K_tot);
     cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
-    f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW><<<grid, 256, smem_bytes, stream>>>(
-        p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div
-    );
+    if (full_smem_bytes <= MAX_SAFE_SMEM) {
+        static size_t max_set = 0;
+        if (full_smem_bytes > max_set) {
+            WB_FUNC_SET_MAX_SMEM((f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW, true>), full_smem_bytes);
+            max_set = full_smem_bytes;
+        }
+        f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW, true><<<grid, 256, full_smem_bytes, stream>>>(
+            p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div
+        );
+    } else {
+        f2_moe_gemv_v5_fp16_kernel<BITS, LANES_PER_ROW, false><<<grid, 256, x_smem_bytes, stream>>>(
+            p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div
+        );
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess, "f2_moe_gemv_v5_fp16_kernel launch failed");
 }
 
 template <int BITS>

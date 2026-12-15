@@ -225,7 +225,26 @@ __global__ void h4_pack_tiled_kernel(
     }
 }
 
-// ZERO-SHARED-MEMORY, ZERO-BANK-CONFLICT, SOFTWARE-PREFETCHED Register INT4 Tensor Core Kernel!
+__device__ __forceinline__ float h4_dot2_f16x2(u32 a_f16x2, u32 b_f16x2) {
+    float a0 = h4_f32((u16)(a_f16x2 & 0xFFFFu));
+    float a1 = h4_f32((u16)(a_f16x2 >> 16));
+    float b0 = h4_f32((u16)(b_f16x2 & 0xFFFFu));
+    float b1 = h4_f32((u16)(b_f16x2 >> 16));
+    return fmaf(a0, b0, a1 * b1);
+}
+
+__device__ __forceinline__ float h4_dot8_word(u32 w, uint4 xv) {
+    float acc = 0.0f;
+    acc += h4_dot2_f16x2(dequant_pair_s0(w), xv.x);
+    acc += h4_dot2_f16x2(dequant_pair_shift(w, 4), xv.y);
+    acc += h4_dot2_f16x2(dequant_pair_shift(w, 8), xv.z);
+    acc += h4_dot2_f16x2(dequant_pair_shift(w, 12), xv.w);
+    return acc;
+}
+
+// ZERO-SHARED-MEMORY, ZERO-BANK-CONFLICT, SOFTWARE-PREFETCHED Register INT4 Kernel!
+//   - NVIDIA Ampere+ (sm_80+): Tensor Core mma.sync.aligned.m16n8k16
+//   - AMD ROCm / Hygon DCU (HIP) & Turing (sm_75): Native 4-lane sub-warp exact FP32 FMA!
 // Processes 2 row-tiles per warp (RT=2 -> 32 rows per warp, 2x reuse of activation x!)
 template <int WARPS, int RT>
 __global__ void __launch_bounds__(WARPS * 32)
@@ -251,6 +270,7 @@ h4_project_fp16_kernel(
     const int end = (groups * (part + 1)) / split;
     if (start >= end) return;
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     const u32* vp = (g < batch) ? (x_fp16x2 + (size_t)g * k_pairs) : nullptr;
 
     float tot[RT][4];
@@ -345,6 +365,81 @@ h4_project_fp16_kernel(
             if (b1 < batch) { tmp[((size_t)part * batch + b1) * rows + r0] = tot[rt_i][1]; tmp[((size_t)part * batch + b1) * rows + r1] = tot[rt_i][3]; }
         }
     }
+#else
+    // Native portable HIP (AMD RDNA 3/4, CDNA, Hygon DCU gfx936 wave64) & Turing path!
+    // Each lane (g, t) computes 32 cols of rows r0 & r1, then reduces across 4 lanes (t=0..3).
+    int r0_arr[RT], r1_arr[RT];
+    bool ok_arr[RT];
+    float acc0[RT][8];
+    float acc1[RT][8];
+#pragma unroll
+    for (int rt_i = 0; rt_i < RT; ++rt_i) {
+        r0_arr[rt_i] = (rt_base + rt_i) * 16 + g;
+        r1_arr[rt_i] = r0_arr[rt_i] + 8;
+        ok_arr[rt_i] = (r1_arr[rt_i] < rows);
+        #pragma unroll
+        for (int b = 0; b < 8; ++b) {
+            acc0[rt_i][b] = 0.0f;
+            acc1[rt_i][b] = 0.0f;
+        }
+    }
+
+    for (int grp = start; grp < end; ++grp) {
+        uint4 q0[RT], q1[RT];
+        float s0[RT], s1[RT];
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            if (ok_arr[rt_i]) {
+                const size_t blk = (size_t)(rt_base + rt_i) * groups + grp;
+                q0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                q1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                s0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + grp]);
+                s1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + grp]);
+            }
+        }
+        const int x_off = ((grp << 7) + (t << 5)) >> 1;
+        for (int b = 0; b < batch; ++b) {
+            const u32* xp = x_fp16x2 + (size_t)b * k_pairs + x_off;
+            uint4 xv0 = *reinterpret_cast<const uint4*>(xp + 0);
+            uint4 xv1 = *reinterpret_cast<const uint4*>(xp + 4);
+            uint4 xv2 = *reinterpret_cast<const uint4*>(xp + 8);
+            uint4 xv3 = *reinterpret_cast<const uint4*>(xp + 12);
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                if (!ok_arr[rt_i]) continue;
+                float d0 = h4_dot8_word(q0[rt_i].x, xv0) + h4_dot8_word(q0[rt_i].y, xv1)
+                         + h4_dot8_word(q0[rt_i].z, xv2) + h4_dot8_word(q0[rt_i].w, xv3);
+                float d1 = h4_dot8_word(q1[rt_i].x, xv0) + h4_dot8_word(q1[rt_i].y, xv1)
+                         + h4_dot8_word(q1[rt_i].z, xv2) + h4_dot8_word(q1[rt_i].w, xv3);
+                acc0[rt_i][b] = fmaf(s0[rt_i], d0, acc0[rt_i][b]);
+                acc1[rt_i][b] = fmaf(s1[rt_i], d1, acc1[rt_i][b]);
+            }
+        }
+    }
+
+#pragma unroll
+    for (int rt_i = 0; rt_i < RT; ++rt_i) {
+        if (!ok_arr[rt_i]) continue;
+        const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
+        for (int b = 0; b < batch; ++b) {
+            float v0 = acc0[rt_i][b];
+            float v1 = acc1[rt_i][b];
+            v0 += WB_SHFL_DOWN_W(v0, 2, 4);
+            v0 += WB_SHFL_DOWN_W(v0, 1, 4);
+            v1 += WB_SHFL_DOWN_W(v1, 2, 4);
+            v1 += WB_SHFL_DOWN_W(v1, 1, 4);
+            if (t == 0) {
+                if (split == 1) {
+                    y_fp16[(size_t)b * rows + r0] = h4_f16(v0);
+                    y_fp16[(size_t)b * rows + r1] = h4_f16(v1);
+                } else {
+                    tmp[((size_t)part * batch + b) * rows + r0] = v0;
+                    tmp[((size_t)part * batch + b) * rows + r1] = v1;
+                }
+            }
+        }
+    }
+#endif
 }
 
 __global__ void h4_reduce_fp16_kernel(

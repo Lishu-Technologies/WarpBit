@@ -469,7 +469,11 @@ def _choose_256s_cfg(rows: int, k: int, is_2p5: bool) -> tuple[int, int]:
     return 4, (75 if is_2p5 else 62)
 
 
-@torch.library.custom_op("warpbit::zc_embed_fp16", mutates_args=())
+@torch.library.custom_op(
+    "warpbit::zc_embed_fp16",
+    mutates_args=(),
+    schema="(Tensor input_, int qr_dev_ptr, int s_dev_ptr, int vocab, int k, bool use_bf16) -> Tensor",
+)
 def _zc_embed_fp16_op(
     input_: torch.Tensor, qr_dev_ptr: int, s_dev_ptr: int, vocab: int, k: int, use_bf16: bool
 ) -> torch.Tensor:
@@ -493,7 +497,11 @@ def _zc_embed_fp16_fake(
     return torch.empty((*input_.shape, k), device=input_.device, dtype=torch.bfloat16 if use_bf16 else torch.float16)
 
 
-@torch.library.custom_op("warpbit::f2_256s_linear", mutates_args=())
+@torch.library.custom_op(
+    "warpbit::f2_256s_linear",
+    mutates_args=(),
+    schema="(Tensor x, Tensor dp_q4, Tensor dp_s, Tensor? dp_q1, Tensor? bias, int rows, int k, bool is_2p5, int sp, int ratio) -> Tensor",
+)
 def _f2_256s_linear_op(
     x: torch.Tensor,
     dp_q4: torch.Tensor,

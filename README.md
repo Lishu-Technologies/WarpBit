@@ -16,7 +16,7 @@
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.34%2B-orange.svg)](#installation--quick-start)
 
-[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (27 Checkpoints)**](#pre-quantized-v06-checkpoints-24-consumer--3-hbm-flagships) | [**5-Arch GPU Matrix (NVIDIA + AMD)**](#verified-gpu-architecture-compatibility) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture & Breakthroughs**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Infinite Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-infinite-context-all-3-aces) | [**DiT Full-Turbo (FP16-acc + SageAttn)**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (27 Checkpoints)**](#pre-quantized-v06-checkpoints-24-consumer--3-hbm-flagships) | [**6-Arch GPU Matrix (NVIDIA + AMD + Hygon DCU)**](#verified-gpu-architecture-compatibility) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -204,11 +204,11 @@ All 24 consumer checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6
 
 ### B. Data-Center HBM Single-Card Sweet-Spot Flagships (3 Models · 125B–328B MoE)
 
-| Model | Track / Format | GPU HBM Weights | Verified Telemetry & Single-Card HBM Fit | HuggingFace |
+| Model | Track / Format | GPU HBM Weights | Verified Telemetry & Single-Card HBM Fit | Downloads |
 | :--- | :---: | :---: | :--- | :---: |
-| **`Qwen3.5-122B-A10B-WarpBit-T1.5`** *(125B, 256E)* | `1.50b` 1024S + H4 | **`27.75 GiB`** *(from `233G`, `8.4×`)* | **Live A100-40GB Verified**: `27.78 GiB` resident, `0` NaN, **`11.79 ms/tok`** 48L MoE (`8.87 dB` SQNR) · Fits **Ascend 32G / A100 40G / AMD 55G / DCU 64G** | [HF](https://huggingface.co/Jugan1996/Qwen3.5-122B-A10B-WarpBit-T1.5) |
-| **`Qwen3.8-Flash-Next-WarpBit-T2.0`** *(185B, 512E)* | `2.00b` 1024S + CPU-PLE | **`36.29 GiB`** *(+ `26.82G` CPU-PLE)* | Near-lossless **`11.83 dB`** SQNR (`SwiGLU Cos 0.911`, `0.00 GiB` GPU PLE) · Fits **A100 40G / L40S 48G / AMD 55G / DCU 64G / H100 80G** | [HF](https://huggingface.co/Jugan1996/Qwen3.8-Flash-Next-WarpBit-T2.0) |
-| **`GLM-5.3-Flash-WarpBit-T1.5`** *(328B, 288E)* | `1.50b` 1024S + H4 | **`68.67 GiB`** *(from `306G` FP8 / `611G` BF16)* | **`8.87 dB`** SQNR across 43 MoE layers (L0–L2 Dense `@H4`) · Fits **NVIDIA A100/H100 80G / RTX PRO 6000 96G / MI300X / 2×DCU 64G** | [HF](https://huggingface.co/Jugan1996/GLM-5.3-Flash-WarpBit-T1.5) |
+| **`Qwen3.5-122B-A10B-WarpBit-T1.5`** *(125B, 256E)* | `1.50b` 1024S + H4 | **`27.75 GiB`** *(from `233G`, `8.4×`)* | **Live A100-40G & Hygon DCU 64G Verified**: `27.77 GiB` resident (`0` NaN), **`11.79 ms/tok`** (A100) / **`24.83 ms/tok`** (DCU `gfx936`, `cos 1.0000`), **`552.8 GB/s`** HIP H4 LM-Head (`8.87 dB` SQNR) · Fits **Ascend 32G / A100 40G / AMD 55G / DCU 64G** | [HF](https://huggingface.co/Jugan1996/Qwen3.5-122B-A10B-WarpBit-T1.5) · [MS](https://modelscope.cn/models/jugan96/Qwen3.5-122B-A10B-WarpBit-T1.5) |
+| **`Qwen3.8-Flash-Next-WarpBit-T2.0`** *(185B, 512E)* | `2.00b` 1024S + CPU-PLE | **`36.29 GiB`** *(+ `26.82G` CPU-PLE)* | **Live Hygon DCU 64G Verified**: `36.28 GiB` resident (`0` NaN), **`14.31 ms/tok`** 48L 512E Top-10 MoE (`cos 1.0000`), **`556.2 GB/s`** HIP H4 LM-Head, **`3.31 ms`** Zero-VRAM CPU-PLE (`11.83 dB` SQNR) · Fits **A100 40G / L40S 48G / AMD 55G / DCU 64G / H100 80G** | [HF](https://huggingface.co/Jugan1996/Qwen3.8-Flash-Next-WarpBit-T2.0) · [MS](https://modelscope.cn/models/jugan96/Qwen3.8-Flash-Next-WarpBit-T2.0) |
+| **`GLM-5.3-Flash-WarpBit-T1.5`** *(328B, 288E)* | `1.50b` 1024S + H4 | **`68.67 GiB`** *(from `306G` FP8 / `611G` BF16)* | **`8.87 dB`** SQNR across 43 MoE layers (L0–L2 Dense `@H4`) · Fits **NVIDIA A100/H100 80G / RTX PRO 6000 96G / MI300X / 2×DCU 64G** | [HF](https://huggingface.co/Jugan1996/GLM-5.3-Flash-WarpBit-T1.5) · [MS](https://modelscope.cn/models/jugan96/GLM-5.3-Flash-WarpBit-T1.5) |
 
 ---
 
@@ -223,14 +223,14 @@ WarpBit v0.6 ships a **universal single-source CUDA + AMD ROCm/HIP kernel layer*
 | **NVIDIA RTX 50 (Blackwell)** | `sm_120` | **RTX 5070 12 GB** *(CUDA 12.8)* & **RTX PRO 6000** | **`0.179 ms`** (**`1.71×`**) / **`0.064 ms`** (`1.99×`) | **`5/5`** · **`0.175 ms`** scan · `3.69 ms` E2E | ✅ `6/6` `.so` + `6/6` v6 · **`728.4 GB/s`** H4-Chirp |
 | **AMD RDNA 3 (RX 7000)** | `gfx1100` | **RX 7900 XTX 24 GB** *(ROCm 7.14 HIP)* | **`0.121 ms`** (**`3.32×`** vs rocBLAS!) | **`5/5`** · **`0.229 ms`** scan · `3.44 ms` E2E | ✅ `4/4` HIP `.so` + `6/6` v6 · **`386.4 GB/s`** H4-Chirp |
 | **AMD RDNA 4 (RX 9000)** | `gfx1201` | **RX 9070 XT 16 GB** *(ROCm 7.14 HIP)* | **`0.156 ms`** (**`1.90×`** vs rocBLAS!) | **`5/5`** · **`0.261 ms`** scan · **`2.30 ms`** E2E | ✅ `4/4` HIP `.so` + `6/6` v6 · **`524.2 GB/s`** H4-Chirp |
-| **Hopper / Ampere DC (H100 / A100)** | `sm_90` / `sm_80` | **CUDA 13.0 Native Toolchain** | Dual SASS+PTX (`compute_90`) | Universal `100 KB` SMEM | ✅ `6/6` `.so` clean native build |
-| **AMD CDNA / Hygon DCU** | `gfx942` / `gfx928` | **Wave64 Sub-Warp Compat Ready** | Width-32 `__shfl_*` + 64 KB LDS guard | Unified `build_hip.sh` | 🔜 Data-center MI300X / 8×DCU multi-GPU cluster next |
+| **Hygon DCU (BW, Wave64)** | `gfx936` | **Hygon DCU BW 64 GB** *(DTK 25.04 / HIP 6.1)* | **125B `24.83 ms/tok`** & **185B `14.31 ms/tok`** (`cos 1.0000`) | **`5/5`** · **`0.257 ms`** scan · `3.40 ms` NVMe | ✅ `4/4` HIP `.so` + `F2-FastReg` (`1.5b`/`2.0b`) · **`556.2 GB/s`** H4-Chirp |
+| **Hopper / Ampere DC (H100 / A100)** | `sm_90` / `sm_80` | **NVIDIA A100-SXM4-40GB** *(CUDA 13.0)* | **125B `11.79 ms/tok`** (`27.78 GiB`, `0` NaN) | Universal `100 KB` SMEM | ✅ `6/6` `.so` clean native build & 125B live verified |
 
 ---
 
 ## Installation & Quick Start
 
-Requirements: Linux / WSL2, **NVIDIA GPU** (`sm_80` / `sm_86` / `sm_89` / `sm_90` / `sm_120`, CUDA 12.x/13.x) **or AMD Radeon GPU** (`gfx1100` RDNA 3 / `gfx1201` RDNA 4, ROCm ≥ 6.4 / 7.x HIP), PyTorch ≥ 2.4, Triton ≥ 3.0, vLLM ≥ 0.30.
+Requirements: Linux / WSL2, **NVIDIA GPU** (`sm_80` / `sm_86` / `sm_89` / `sm_90` / `sm_120`, CUDA 12.x/13.x), **AMD Radeon GPU** (`gfx1100` RDNA 3 / `gfx1201` RDNA 4, ROCm ≥ 6.4 / 7.x HIP), **or Hygon DCU** (`gfx936` / `gfx928`, DTK 25.04+ / HIP 6.1+), PyTorch ≥ 2.4, Triton ≥ 3.0, vLLM ≥ 0.30.
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
