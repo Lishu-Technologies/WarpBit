@@ -242,6 +242,20 @@ __device__ __forceinline__ float h4_dot8_word(u32 w, uint4 xv) {
     return acc;
 }
 
+__device__ __forceinline__ float h4_dot_u32_f8(u32 w, const float* __restrict__ xf) {
+    // Marlin nibble order inside u32 w:
+    //   u0=[0..3], u1=[16..19], u2=[4..7], u3=[20..23], u4=[8..11], u5=[24..27], u6=[12..15], u7=[28..31]
+    float a = fmaf((float)((int)((w      ) & 15u) - 8), xf[0],
+              fmaf((float)((int)((w >> 16) & 15u) - 8), xf[1],
+              fmaf((float)((int)((w >>  4) & 15u) - 8), xf[2],
+                   (float)((int)((w >> 20) & 15u) - 8) * xf[3])));
+    float b = fmaf((float)((int)((w >>  8) & 15u) - 8), xf[4],
+              fmaf((float)((int)((w >> 24) & 15u) - 8), xf[5],
+              fmaf((float)((int)((w >> 12) & 15u) - 8), xf[6],
+                   (float)((int)((w >> 28) & 15u) - 8) * xf[7])));
+    return a + b;
+}
+
 // ZERO-SHARED-MEMORY, ZERO-BANK-CONFLICT, SOFTWARE-PREFETCHED Register INT4 Kernel!
 //   - NVIDIA Ampere+ (sm_80+): Tensor Core mma.sync.aligned.m16n8k16
 //   - AMD ROCm / Hygon DCU (HIP) & Turing (sm_75): Native 4-lane sub-warp exact FP32 FMA!
@@ -367,74 +381,175 @@ h4_project_fp16_kernel(
     }
 #else
     // Native portable HIP (AMD RDNA 3/4, CDNA, Hygon DCU gfx936 wave64) & Turing path!
-    // Each lane (g, t) computes 32 cols of rows r0 & r1, then reduces across 4 lanes (t=0..3).
+    // Unpacks x ONCE per group (4x fewer FP16->FP32 conversions) + low-VGPR B=1 fast path + software prefetch!
     int r0_arr[RT], r1_arr[RT];
     bool ok_arr[RT];
-    float acc0[RT][8];
-    float acc1[RT][8];
 #pragma unroll
     for (int rt_i = 0; rt_i < RT; ++rt_i) {
         r0_arr[rt_i] = (rt_base + rt_i) * 16 + g;
         r1_arr[rt_i] = r0_arr[rt_i] + 8;
         ok_arr[rt_i] = (r1_arr[rt_i] < rows);
-        #pragma unroll
-        for (int b = 0; b < 8; ++b) {
-            acc0[rt_i][b] = 0.0f;
-            acc1[rt_i][b] = 0.0f;
-        }
     }
 
-    for (int grp = start; grp < end; ++grp) {
-        uint4 q0[RT], q1[RT];
-        float s0[RT], s1[RT];
+    if (batch == 1) {
+        float acc0[RT], acc1[RT];
+        uint4 qn0[RT], qn1[RT];
+        float sn0[RT], sn1[RT];
 #pragma unroll
         for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            acc0[rt_i] = 0.0f;
+            acc1[rt_i] = 0.0f;
             if (ok_arr[rt_i]) {
-                const size_t blk = (size_t)(rt_base + rt_i) * groups + grp;
-                q0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
-                q1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
-                s0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + grp]);
-                s1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + grp]);
+                const size_t blk = (size_t)(rt_base + rt_i) * groups + start;
+                qn0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                qn1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                sn0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + start]);
+                sn1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + start]);
             }
         }
-        const int x_off = ((grp << 7) + (t << 5)) >> 1;
-        for (int b = 0; b < batch; ++b) {
-            const u32* xp = x_fp16x2 + (size_t)b * k_pairs + x_off;
-            uint4 xv0 = *reinterpret_cast<const uint4*>(xp + 0);
-            uint4 xv1 = *reinterpret_cast<const uint4*>(xp + 4);
-            uint4 xv2 = *reinterpret_cast<const uint4*>(xp + 8);
-            uint4 xv3 = *reinterpret_cast<const uint4*>(xp + 12);
+        for (int grp = start; grp < end; ++grp) {
+            uint4 q0[RT], q1[RT];
+            float s0[RT], s1[RT];
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                q0[rt_i] = qn0[rt_i]; q1[rt_i] = qn1[rt_i];
+                s0[rt_i] = sn0[rt_i]; s1[rt_i] = sn1[rt_i];
+            }
+            if (grp + 1 < end) {
+#pragma unroll
+                for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                    if (ok_arr[rt_i]) {
+                        const size_t blk = (size_t)(rt_base + rt_i) * groups + (grp + 1);
+                        qn0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                        qn1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                        sn0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + (grp + 1)]);
+                        sn1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + (grp + 1)]);
+                    }
+                }
+            }
+            const int x_off = ((grp << 7) + (t << 5)) >> 1;
+            const u32* xp = x_fp16x2 + x_off;
+            uint4 xv[4];
+            xv[0] = *reinterpret_cast<const uint4*>(xp + 0);
+            xv[1] = *reinterpret_cast<const uint4*>(xp + 4);
+            xv[2] = *reinterpret_cast<const uint4*>(xp + 8);
+            xv[3] = *reinterpret_cast<const uint4*>(xp + 12);
+            float xf[32];
+#pragma unroll
+            for (int c = 0; c < 4; ++c) {
+                xf[c * 8 + 0] = h4_f32((u16)(xv[c].x & 0xFFFFu));
+                xf[c * 8 + 1] = h4_f32((u16)(xv[c].x >> 16));
+                xf[c * 8 + 2] = h4_f32((u16)(xv[c].y & 0xFFFFu));
+                xf[c * 8 + 3] = h4_f32((u16)(xv[c].y >> 16));
+                xf[c * 8 + 4] = h4_f32((u16)(xv[c].z & 0xFFFFu));
+                xf[c * 8 + 5] = h4_f32((u16)(xv[c].z >> 16));
+                xf[c * 8 + 6] = h4_f32((u16)(xv[c].w & 0xFFFFu));
+                xf[c * 8 + 7] = h4_f32((u16)(xv[c].w >> 16));
+            }
 #pragma unroll
             for (int rt_i = 0; rt_i < RT; ++rt_i) {
                 if (!ok_arr[rt_i]) continue;
-                float d0 = h4_dot8_word(q0[rt_i].x, xv0) + h4_dot8_word(q0[rt_i].y, xv1)
-                         + h4_dot8_word(q0[rt_i].z, xv2) + h4_dot8_word(q0[rt_i].w, xv3);
-                float d1 = h4_dot8_word(q1[rt_i].x, xv0) + h4_dot8_word(q1[rt_i].y, xv1)
-                         + h4_dot8_word(q1[rt_i].z, xv2) + h4_dot8_word(q1[rt_i].w, xv3);
-                acc0[rt_i][b] = fmaf(s0[rt_i], d0, acc0[rt_i][b]);
-                acc1[rt_i][b] = fmaf(s1[rt_i], d1, acc1[rt_i][b]);
+                float d0 = h4_dot_u32_f8(q0[rt_i].x, xf + 0) + h4_dot_u32_f8(q0[rt_i].y, xf + 8)
+                         + h4_dot_u32_f8(q0[rt_i].z, xf + 16) + h4_dot_u32_f8(q0[rt_i].w, xf + 24);
+                float d1 = h4_dot_u32_f8(q1[rt_i].x, xf + 0) + h4_dot_u32_f8(q1[rt_i].y, xf + 8)
+                         + h4_dot_u32_f8(q1[rt_i].z, xf + 16) + h4_dot_u32_f8(q1[rt_i].w, xf + 24);
+                acc0[rt_i] = fmaf(s0[rt_i], d0, acc0[rt_i]);
+                acc1[rt_i] = fmaf(s1[rt_i], d1, acc1[rt_i]);
             }
         }
-    }
-
 #pragma unroll
-    for (int rt_i = 0; rt_i < RT; ++rt_i) {
-        if (!ok_arr[rt_i]) continue;
-        const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
-        for (int b = 0; b < batch; ++b) {
-            float v0 = acc0[rt_i][b];
-            float v1 = acc1[rt_i][b];
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            if (!ok_arr[rt_i]) continue;
+            float v0 = acc0[rt_i], v1 = acc1[rt_i];
             v0 += WB_SHFL_DOWN_W(v0, 2, 4);
             v0 += WB_SHFL_DOWN_W(v0, 1, 4);
             v1 += WB_SHFL_DOWN_W(v1, 2, 4);
             v1 += WB_SHFL_DOWN_W(v1, 1, 4);
             if (t == 0) {
+                const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
                 if (split == 1) {
-                    y_fp16[(size_t)b * rows + r0] = h4_f16(v0);
-                    y_fp16[(size_t)b * rows + r1] = h4_f16(v1);
+                    y_fp16[r0] = h4_f16(v0);
+                    y_fp16[r1] = h4_f16(v1);
                 } else {
-                    tmp[((size_t)part * batch + b) * rows + r0] = v0;
-                    tmp[((size_t)part * batch + b) * rows + r1] = v1;
+                    tmp[(size_t)part * rows + r0] = v0;
+                    tmp[(size_t)part * rows + r1] = v1;
+                }
+            }
+        }
+    } else {
+        float acc0[RT][8];
+        float acc1[RT][8];
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+#pragma unroll
+            for (int b = 0; b < 8; ++b) {
+                acc0[rt_i][b] = 0.0f;
+                acc1[rt_i][b] = 0.0f;
+            }
+        }
+        for (int grp = start; grp < end; ++grp) {
+            uint4 q0[RT], q1[RT];
+            float s0[RT], s1[RT];
+#pragma unroll
+            for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                if (ok_arr[rt_i]) {
+                    const size_t blk = (size_t)(rt_base + rt_i) * groups + grp;
+                    q0[rt_i] = q_tiled[(blk * 2 + 0) * 32 + lane];
+                    q1[rt_i] = q_tiled[(blk * 2 + 1) * 32 + lane];
+                    s0[rt_i] = h4_f32(scales[(size_t)r0_arr[rt_i] * groups + grp]);
+                    s1[rt_i] = h4_f32(scales[(size_t)r1_arr[rt_i] * groups + grp]);
+                }
+            }
+            const int x_off = ((grp << 7) + (t << 5)) >> 1;
+            for (int b = 0; b < batch; ++b) {
+                const u32* xp = x_fp16x2 + (size_t)b * k_pairs + x_off;
+                uint4 xv[4];
+                xv[0] = *reinterpret_cast<const uint4*>(xp + 0);
+                xv[1] = *reinterpret_cast<const uint4*>(xp + 4);
+                xv[2] = *reinterpret_cast<const uint4*>(xp + 8);
+                xv[3] = *reinterpret_cast<const uint4*>(xp + 12);
+                float xf[32];
+#pragma unroll
+                for (int c = 0; c < 4; ++c) {
+                    xf[c * 8 + 0] = h4_f32((u16)(xv[c].x & 0xFFFFu));
+                    xf[c * 8 + 1] = h4_f32((u16)(xv[c].x >> 16));
+                    xf[c * 8 + 2] = h4_f32((u16)(xv[c].y & 0xFFFFu));
+                    xf[c * 8 + 3] = h4_f32((u16)(xv[c].y >> 16));
+                    xf[c * 8 + 4] = h4_f32((u16)(xv[c].z & 0xFFFFu));
+                    xf[c * 8 + 5] = h4_f32((u16)(xv[c].z >> 16));
+                    xf[c * 8 + 6] = h4_f32((u16)(xv[c].w & 0xFFFFu));
+                    xf[c * 8 + 7] = h4_f32((u16)(xv[c].w >> 16));
+                }
+#pragma unroll
+                for (int rt_i = 0; rt_i < RT; ++rt_i) {
+                    if (!ok_arr[rt_i]) continue;
+                    float d0 = h4_dot_u32_f8(q0[rt_i].x, xf + 0) + h4_dot_u32_f8(q0[rt_i].y, xf + 8)
+                             + h4_dot_u32_f8(q0[rt_i].z, xf + 16) + h4_dot_u32_f8(q0[rt_i].w, xf + 24);
+                    float d1 = h4_dot_u32_f8(q1[rt_i].x, xf + 0) + h4_dot_u32_f8(q1[rt_i].y, xf + 8)
+                             + h4_dot_u32_f8(q1[rt_i].z, xf + 16) + h4_dot_u32_f8(q1[rt_i].w, xf + 24);
+                    acc0[rt_i][b] = fmaf(s0[rt_i], d0, acc0[rt_i][b]);
+                    acc1[rt_i][b] = fmaf(s1[rt_i], d1, acc1[rt_i][b]);
+                }
+            }
+        }
+#pragma unroll
+        for (int rt_i = 0; rt_i < RT; ++rt_i) {
+            if (!ok_arr[rt_i]) continue;
+            const int r0 = r0_arr[rt_i], r1 = r1_arr[rt_i];
+            for (int b = 0; b < batch; ++b) {
+                float v0 = acc0[rt_i][b], v1 = acc1[rt_i][b];
+                v0 += WB_SHFL_DOWN_W(v0, 2, 4);
+                v0 += WB_SHFL_DOWN_W(v0, 1, 4);
+                v1 += WB_SHFL_DOWN_W(v1, 2, 4);
+                v1 += WB_SHFL_DOWN_W(v1, 1, 4);
+                if (t == 0) {
+                    if (split == 1) {
+                        y_fp16[(size_t)b * rows + r0] = h4_f16(v0);
+                        y_fp16[(size_t)b * rows + r1] = h4_f16(v1);
+                    } else {
+                        tmp[((size_t)part * batch + b) * rows + r0] = v0;
+                        tmp[((size_t)part * batch + b) * rows + r1] = v1;
+                    }
                 }
             }
         }

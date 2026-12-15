@@ -112,6 +112,14 @@
   using wb_bf16  = __nv_bfloat16;
   using wb_bf162 = __nv_bfloat162;
 
+  __device__ __forceinline__ float wb_bf16_u16_to_f32(unsigned short bits) {
+      unsigned int u = ((unsigned int)bits) << 16;
+      return __uint_as_float(u);
+  }
+  __device__ __forceinline__ unsigned short wb_f32_to_bf16_u16(float f) {
+      __nv_bfloat16 b = __float2bfloat16_rn(f);
+      return *reinterpret_cast<const unsigned short*>(&b);
+  }
   __device__ __forceinline__ float2 wb_bf162_to_f32x2(wb_bf162 v) {
       return __bfloat1622float2(v);
   }

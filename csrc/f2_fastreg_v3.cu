@@ -1515,8 +1515,18 @@ __global__ void f2_moe_gemv_v5_fp16_kernel(
             size_t g_idx = row_base + (size_t)g;
             const uint32_t* src = packed_3d + g_idx * WPG;
             uint32_t words[WPG];
-            #pragma unroll
-            for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
             int s = (int)s0_3d[g_idx];
             float sc = __half2float(sc_3d[g_idx]) * IH_SCALE;
             const float2* xg2 = reinterpret_cast<const float2*>(s_x + g * 128);
@@ -1580,10 +1590,488 @@ static void launch_moe_v4(
     const half* x_ptr, const int64_t* ids_ptr, const uint32_t* e_ptr, half* y_ptr,
     int M, int n_groups, int K_tot, int x_stride_div
 ) {
-    if (n_groups <= 4)       launch_moe_v5_lanes<BITS, 4>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
-    else if (n_groups <= 8)  launch_moe_v5_lanes<BITS, 8>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
-    else if (n_groups <= 16) launch_moe_v5_lanes<BITS, 16>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
-    else                     launch_moe_v5_lanes<BITS, 32>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    // Exact-divisor LANES_PER_ROW dispatch: eliminates 25%-37.5% idle SIMD lanes on n_groups=20/24!
+    if (n_groups <= 4)                launch_moe_v5_lanes<BITS, 4>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    else if (n_groups <= 8)           launch_moe_v5_lanes<BITS, 8>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    else if ((n_groups & 15) == 0)    launch_moe_v5_lanes<BITS, 16>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    else if ((n_groups & 7) == 0)     launch_moe_v5_lanes<BITS, 8>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    else if ((n_groups & 3) == 0)     launch_moe_v5_lanes<BITS, 4>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    else if (n_groups <= 16)          launch_moe_v5_lanes<BITS, 16>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+    else                              launch_moe_v5_lanes<BITS, 32>(p_ptr, s0_ptr, sc_ptr, x_ptr, ids_ptr, e_ptr, y_ptr, M, n_groups, K_tot, x_stride_div);
+}
+
+// ==============================================================================
+// 10B. ULTRA-FUSED IN-SMEM F2-CHIRP128 + SWIGLU + TOP-K REDUCE MoE PIPELINE
+//      Zero external Chirp launches, zero SiLU*up launches, zero temp allocs,
+//      direct BF16/FP16 I/O, 100% active SIMD lanes, 100% HIP/CUDA-Graph safe!
+// ==============================================================================
+__device__ __forceinline__ void f2_fwht128_reg(float& v0, float& v1, float& v2, float& v3, int lane) {
+    float a0 = v0 + v1, a1 = v0 - v1;
+    float a2 = v2 + v3, a3 = v2 - v3;
+    v0 = a0 + a2; v1 = a1 + a3;
+    v2 = a0 - a2; v3 = a1 - a3;
+    #pragma unroll
+    for (int mask = 1; mask <= 16; mask <<= 1) {
+        const float sgn = (lane & mask) ? -1.0f : 1.0f;
+        float o0 = WB_SHFL_XOR_32(v0, mask);
+        float o1 = WB_SHFL_XOR_32(v1, mask);
+        float o2 = WB_SHFL_XOR_32(v2, mask);
+        float o3 = WB_SHFL_XOR_32(v3, mask);
+        v0 = o0 + sgn * v0;
+        v1 = o1 + sgn * v1;
+        v2 = o2 + sgn * v2;
+        v3 = o3 + sgn * v3;
+    }
+}
+
+__device__ __forceinline__ float f2_chirp_sgn128(int idx) {
+    int q = (((idx >> 0) & 1) & ((idx >> 1) & 1))
+          ^ (((idx >> 2) & 1) & ((idx >> 3) & 1))
+          ^ (((idx >> 4) & 1) & ((idx >> 5) & 1))
+          ^ ((idx >> 6) & 1);
+    return q ? -1.0f : 1.0f;
+}
+
+template <bool IS_BF16>
+__device__ __forceinline__ void load_and_chirp128_to_smem(
+    const uint16_t* __restrict__ x_vec_u16,
+    float* __restrict__ s_x,
+    int n_groups,
+    int tid
+) {
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const int i0 = lane << 2;
+    constexpr float INV_128 = 0.0078125f;
+    for (int g = warp_id; g < n_groups; g += 8) {
+        const int base = g * 128 + i0;
+        const uint2 raw = *reinterpret_cast<const uint2*>(x_vec_u16 + base);
+        float v0, v1, v2, v3;
+        if constexpr (IS_BF16) {
+            const wb_bf162* p2 = reinterpret_cast<const wb_bf162*>(&raw);
+            float2 f01 = wb_bf162_to_f32x2(p2[0]);
+            float2 f23 = wb_bf162_to_f32x2(p2[1]);
+            v0 = f01.x; v1 = f01.y; v2 = f23.x; v3 = f23.y;
+        } else {
+            const half* hp = reinterpret_cast<const half*>(&raw);
+            v0 = __half2float(hp[0]); v1 = __half2float(hp[1]);
+            v2 = __half2float(hp[2]); v3 = __half2float(hp[3]);
+        }
+        f2_fwht128_reg(v0, v1, v2, v3, lane);
+        v0 *= f2_chirp_sgn128(i0 + 0);
+        v1 *= f2_chirp_sgn128(i0 + 1);
+        v2 *= f2_chirp_sgn128(i0 + 2);
+        v3 *= f2_chirp_sgn128(i0 + 3);
+        f2_fwht128_reg(v0, v1, v2, v3, lane);
+        s_x[base + 0] = v0 * INV_128;
+        s_x[base + 1] = v1 * INV_128;
+        s_x[base + 2] = v2 * INV_128;
+        s_x[base + 3] = v3 * INV_128;
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, bool USE_SMEM_EDGE, bool X_IS_BF16>
+__global__ void f2_moe_gate_up_swiglu_chirp_kernel(
+    const uint32_t* __restrict__ gu_p,      // [E, 2*I, n_groups, WPG]
+    const int16_t* __restrict__ gu_s0,      // [E, 2*I, n_groups]
+    const half* __restrict__ gu_sc,         // [E, 2*I, n_groups]
+    const uint16_t* __restrict__ x_raw_u16, // [T, H] (FP16 or BF16)
+    const int64_t* __restrict__ topk_ids,   // [K_tot]
+    const uint32_t* __restrict__ edge_u32,  // [1024 << BITS]
+    half* __restrict__ mid_out,             // [K_tot, I]
+    int I, int n_groups, int K_top
+) {
+    constexpr int WPG = (BITS == 2) ? 4 : ((BITS == 3) ? 6 : 8);
+    constexpr int EDGE_N = 1024 << BITS;
+    constexpr int EDGE_V4 = EDGE_N / 4;
+    constexpr int THREADS = 256;
+    constexpr int ROWS_PER_BLK = THREADS / LANES_PER_ROW; // each lane-group computes BOTH gate[r] and up[r]!
+    constexpr float IH_SCALE = 0.1084652289f;
+
+    extern __shared__ uint32_t smem_buf[];
+    const uint32_t* edge_lut;
+    float* s_x;
+    int tid = threadIdx.x;
+    if constexpr (USE_SMEM_EDGE) {
+        uint32_t* s_edge = smem_buf;
+        s_x = reinterpret_cast<float*>(s_edge + EDGE_N);
+        const uint4* edge_v4 = reinterpret_cast<const uint4*>(edge_u32);
+        uint4* s_edge_v4 = reinterpret_cast<uint4*>(s_edge);
+        #pragma unroll 4
+        for (int i = tid; i < EDGE_V4; i += THREADS) s_edge_v4[i] = edge_v4[i];
+        edge_lut = s_edge;
+    } else {
+        s_x = reinterpret_cast<float*>(smem_buf);
+        edge_lut = edge_u32;
+    }
+
+    int k_idx = blockIdx.y;
+    int e_id = (int)topk_ids[k_idx];
+    int t_idx = k_idx / K_top;
+    const uint16_t* x_vec = x_raw_u16 + (size_t)t_idx * (n_groups * 128);
+    load_and_chirp128_to_smem<X_IS_BF16>(x_vec, s_x, n_groups, tid);
+    __syncthreads();
+
+    int sub_lane = tid & (LANES_PER_ROW - 1);
+    int rg_id = tid / LANES_PER_ROW;
+    int r = blockIdx.x * ROWS_PER_BLK + rg_id;
+    if (r >= I) return;
+
+    int M2 = 2 * I;
+    size_t gate_base = ((size_t)e_id * M2 + (size_t)r) * n_groups;
+    size_t up_base   = ((size_t)e_id * M2 + (size_t)(r + I)) * n_groups;
+    float acc_g = 0.0f;
+    float acc_u = 0.0f;
+
+    for (int g = sub_lane; g < n_groups; g += LANES_PER_ROW) {
+        const float2* xg2 = reinterpret_cast<const float2*>(s_x + g * 128);
+        // Gate row
+        {
+            size_t g_idx = gate_base + (size_t)g;
+            const uint32_t* src = gu_p + g_idx * WPG;
+            uint32_t words[WPG];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
+            int s = (int)gu_s0[g_idx];
+            float sc = __half2float(gu_sc[g_idx]) * IH_SCALE;
+            float ga = 0.0f;
+            #pragma unroll 4
+            for (int t = 0; t < 64; ++t) {
+                int u = unpack_sym<BITS>(words, t);
+                uint32_t ev = edge_lut[(s << BITS) | u];
+                s = (int)(ev & 0x3FFu);
+                float q0 = (float)(((int32_t)ev << 8) >> 24);
+                float q1 = (float)((int32_t)ev >> 24);
+                float2 xv = xg2[t];
+                ga = fmaf(q0, xv.x, fmaf(q1, xv.y, ga));
+            }
+            acc_g = fmaf(ga, sc, acc_g);
+        }
+        // Up row (reuses hot xg2 in SMEM!)
+        {
+            size_t g_idx = up_base + (size_t)g;
+            const uint32_t* src = gu_p + g_idx * WPG;
+            uint32_t words[WPG];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
+            int s = (int)gu_s0[g_idx];
+            float sc = __half2float(gu_sc[g_idx]) * IH_SCALE;
+            float ua = 0.0f;
+            #pragma unroll 4
+            for (int t = 0; t < 64; ++t) {
+                int u = unpack_sym<BITS>(words, t);
+                uint32_t ev = edge_lut[(s << BITS) | u];
+                s = (int)(ev & 0x3FFu);
+                float q0 = (float)(((int32_t)ev << 8) >> 24);
+                float q1 = (float)((int32_t)ev >> 24);
+                float2 xv = xg2[t];
+                ua = fmaf(q0, xv.x, fmaf(q1, xv.y, ua));
+            }
+            acc_u = fmaf(ua, sc, acc_u);
+        }
+    }
+    #pragma unroll
+    for (int off = LANES_PER_ROW >> 1; off > 0; off >>= 1) {
+        acc_g += WB_SHFL_DOWN_W(acc_g, off, LANES_PER_ROW);
+        acc_u += WB_SHFL_DOWN_W(acc_u, off, LANES_PER_ROW);
+    }
+    if (sub_lane == 0) {
+        float silu_g = acc_g / (1.0f + expf(-acc_g));
+        mid_out[(size_t)k_idx * I + r] = __float2half(silu_g * acc_u);
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, bool USE_SMEM_EDGE, int W_MODE>
+__global__ void f2_moe_down_chirp_weighted_kernel(
+    const uint32_t* __restrict__ dn_p,      // [E, H, n_groups, WPG]
+    const int16_t* __restrict__ dn_s0,      // [E, H, n_groups]
+    const half* __restrict__ dn_sc,         // [E, H, n_groups]
+    const uint16_t* __restrict__ mid_u16,   // [K_tot, I] (FP16)
+    const int64_t* __restrict__ topk_ids,   // [K_tot]
+    const void* __restrict__ topk_w_ptr,    // [K_tot] (0=FP16, 1=BF16, 2=FP32)
+    const uint32_t* __restrict__ edge_u32,  // [1024 << BITS]
+    half* __restrict__ dn_out,              // [K_tot, H]
+    int H, int n_groups
+) {
+    constexpr int WPG = (BITS == 2) ? 4 : ((BITS == 3) ? 6 : 8);
+    constexpr int EDGE_N = 1024 << BITS;
+    constexpr int EDGE_V4 = EDGE_N / 4;
+    constexpr int THREADS = 256;
+    constexpr int ROWS_PER_BLK = (THREADS / LANES_PER_ROW) * 2;
+    constexpr float IH_SCALE = 0.1084652289f;
+
+    extern __shared__ uint32_t smem_buf[];
+    const uint32_t* edge_lut;
+    float* s_x;
+    int tid = threadIdx.x;
+    if constexpr (USE_SMEM_EDGE) {
+        uint32_t* s_edge = smem_buf;
+        s_x = reinterpret_cast<float*>(s_edge + EDGE_N);
+        const uint4* edge_v4 = reinterpret_cast<const uint4*>(edge_u32);
+        uint4* s_edge_v4 = reinterpret_cast<uint4*>(s_edge);
+        #pragma unroll 4
+        for (int i = tid; i < EDGE_V4; i += THREADS) s_edge_v4[i] = edge_v4[i];
+        edge_lut = s_edge;
+    } else {
+        s_x = reinterpret_cast<float*>(smem_buf);
+        edge_lut = edge_u32;
+    }
+
+    int k_idx = blockIdx.y;
+    int e_id = (int)topk_ids[k_idx];
+    float wk;
+    if constexpr (W_MODE == 2) {
+        wk = reinterpret_cast<const float*>(topk_w_ptr)[k_idx];
+    } else if constexpr (W_MODE == 1) {
+        wk = wb_bf16_u16_to_f32(reinterpret_cast<const uint16_t*>(topk_w_ptr)[k_idx]);
+    } else {
+        wk = __half2float(reinterpret_cast<const half*>(topk_w_ptr)[k_idx]);
+    }
+
+    const uint16_t* mid_vec = mid_u16 + (size_t)k_idx * (n_groups * 128);
+    load_and_chirp128_to_smem<false>(mid_vec, s_x, n_groups, tid);
+    __syncthreads();
+
+    int sub_lane = tid & (LANES_PER_ROW - 1);
+    int rg_id = tid / LANES_PER_ROW;
+    int rg_per_blk = THREADS / LANES_PER_ROW;
+    int base_row = blockIdx.x * ROWS_PER_BLK + rg_id;
+
+    #pragma unroll
+    for (int r_step = 0; r_step < 2; ++r_step) {
+        int row = base_row + r_step * rg_per_blk;
+        if (row >= H) continue;
+        size_t row_base = ((size_t)e_id * H + (size_t)row) * n_groups;
+        float acc = 0.0f;
+        for (int g = sub_lane; g < n_groups; g += LANES_PER_ROW) {
+            size_t g_idx = row_base + (size_t)g;
+            const uint32_t* src = dn_p + g_idx * WPG;
+            uint32_t words[WPG];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
+            int s = (int)dn_s0[g_idx];
+            float sc = __half2float(dn_sc[g_idx]) * IH_SCALE;
+            const float2* xg2 = reinterpret_cast<const float2*>(s_x + g * 128);
+            float g_acc = 0.0f;
+            #pragma unroll 4
+            for (int t = 0; t < 64; ++t) {
+                int u = unpack_sym<BITS>(words, t);
+                uint32_t ev = edge_lut[(s << BITS) | u];
+                s = (int)(ev & 0x3FFu);
+                float q0 = (float)(((int32_t)ev << 8) >> 24);
+                float q1 = (float)((int32_t)ev >> 24);
+                float2 xv = xg2[t];
+                g_acc = fmaf(q0, xv.x, fmaf(q1, xv.y, g_acc));
+            }
+            acc = fmaf(g_acc, sc, acc);
+        }
+        #pragma unroll
+        for (int off = LANES_PER_ROW >> 1; off > 0; off >>= 1) {
+            acc += WB_SHFL_DOWN_W(acc, off, LANES_PER_ROW);
+        }
+        if (sub_lane == 0) dn_out[(size_t)k_idx * H + row] = __float2half(acc * wk);
+    }
+}
+
+template <bool OUT_IS_BF16>
+__global__ void f2_moe_reduce_topk_kernel(
+    const half* __restrict__ dn_w, // [T * K_top, H]
+    uint16_t* __restrict__ out_u16, // [T, H]
+    int H, int K_top
+) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int t = blockIdx.y;
+    if (col >= H) return;
+    float sum = 0.0f;
+    size_t base = (size_t)t * K_top * H + col;
+    for (int k = 0; k < K_top; ++k) {
+        sum += __half2float(dn_w[base + (size_t)k * H]);
+    }
+    if constexpr (OUT_IS_BF16) {
+        out_u16[(size_t)t * H + col] = wb_f32_to_bf16_u16(sum);
+    } else {
+        half h = __float2half(sum);
+        out_u16[(size_t)t * H + col] = *reinterpret_cast<uint16_t*>(&h);
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, bool X_IS_BF16>
+static void launch_moe_gu_swiglu_lanes(
+    const uint32_t* gu_p, const int16_t* gu_s0, const half* gu_sc,
+    const uint16_t* x_u16, const int64_t* ids, const uint32_t* edge, half* mid_out,
+    int I, int n_groups, int K_tot, int K_top, cudaStream_t stream
+) {
+    size_t x_smem = (size_t)n_groups * 128u * 4u;
+    size_t full_smem = (size_t)(1024 << BITS) * 4u + x_smem;
+#if WARPBIT_HIP
+    constexpr size_t MAX_SAFE_SMEM = 65536u;
+#else
+    constexpr size_t MAX_SAFE_SMEM = 98304u;
+#endif
+    constexpr int ROWS_PER_BLK = 256 / LANES_PER_ROW;
+    dim3 grid((I + ROWS_PER_BLK - 1) / ROWS_PER_BLK, K_tot);
+    if (full_smem <= MAX_SAFE_SMEM) {
+        static size_t max_set = 0;
+        if (full_smem > max_set) {
+            WB_FUNC_SET_MAX_SMEM((f2_moe_gate_up_swiglu_chirp_kernel<BITS, LANES_PER_ROW, true, X_IS_BF16>), full_smem);
+            max_set = full_smem;
+        }
+        f2_moe_gate_up_swiglu_chirp_kernel<BITS, LANES_PER_ROW, true, X_IS_BF16><<<grid, 256, full_smem, stream>>>(
+            gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_out, I, n_groups, K_top
+        );
+    } else {
+        f2_moe_gate_up_swiglu_chirp_kernel<BITS, LANES_PER_ROW, false, X_IS_BF16><<<grid, 256, x_smem, stream>>>(
+            gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_out, I, n_groups, K_top
+        );
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, int W_MODE>
+static void launch_moe_dn_weighted_lanes(
+    const uint32_t* dn_p, const int16_t* dn_s0, const half* dn_sc,
+    const uint16_t* mid_u16, const int64_t* ids, const void* w_ptr, const uint32_t* edge, half* dn_out,
+    int H, int n_groups, int K_tot, cudaStream_t stream
+) {
+    size_t x_smem = (size_t)n_groups * 128u * 4u;
+    size_t full_smem = (size_t)(1024 << BITS) * 4u + x_smem;
+#if WARPBIT_HIP
+    constexpr size_t MAX_SAFE_SMEM = 65536u;
+#else
+    constexpr size_t MAX_SAFE_SMEM = 98304u;
+#endif
+    constexpr int ROWS_PER_BLK = (256 / LANES_PER_ROW) * 2;
+    dim3 grid((H + ROWS_PER_BLK - 1) / ROWS_PER_BLK, K_tot);
+    if (full_smem <= MAX_SAFE_SMEM) {
+        static size_t max_set = 0;
+        if (full_smem > max_set) {
+            WB_FUNC_SET_MAX_SMEM((f2_moe_down_chirp_weighted_kernel<BITS, LANES_PER_ROW, true, W_MODE>), full_smem);
+            max_set = full_smem;
+        }
+        f2_moe_down_chirp_weighted_kernel<BITS, LANES_PER_ROW, true, W_MODE><<<grid, 256, full_smem, stream>>>(
+            dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_out, H, n_groups
+        );
+    } else {
+        f2_moe_down_chirp_weighted_kernel<BITS, LANES_PER_ROW, false, W_MODE><<<grid, 256, x_smem, stream>>>(
+            dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_out, H, n_groups
+        );
+    }
+}
+
+template <int BITS>
+static void dispatch_moe_swiglu_fused(
+    const uint32_t* gu_p, const int16_t* gu_s0, const half* gu_sc,
+    const uint32_t* dn_p, const int16_t* dn_s0, const half* dn_sc,
+    const uint16_t* x_u16, const int64_t* ids, const void* w_ptr, const uint32_t* edge,
+    half* mid_buf, half* dn_buf, uint16_t* out_u16,
+    int T, int H, int I, int n_g_h, int n_g_i, int K_top,
+    bool x_is_bf16, int w_mode, cudaStream_t stream
+) {
+    int K_tot = T * K_top;
+    auto run_gu = [&](auto bf_tag) {
+        constexpr bool BF = decltype(bf_tag)::value;
+        if (n_g_h <= 4)             launch_moe_gu_swiglu_lanes<BITS, 4, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if (n_g_h <= 8)        launch_moe_gu_swiglu_lanes<BITS, 8, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if ((n_g_h & 15) == 0) launch_moe_gu_swiglu_lanes<BITS, 16, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if ((n_g_h & 7) == 0)  launch_moe_gu_swiglu_lanes<BITS, 8, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if ((n_g_h & 3) == 0)  launch_moe_gu_swiglu_lanes<BITS, 4, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if (n_g_h <= 16)       launch_moe_gu_swiglu_lanes<BITS, 16, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else                        launch_moe_gu_swiglu_lanes<BITS, 32, BF>(gu_p, gu_s0, gu_sc, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+    };
+    if (x_is_bf16) run_gu(std::true_type{});
+    else           run_gu(std::false_type{});
+
+    auto run_dn = [&](auto wm_tag) {
+        constexpr int WM = decltype(wm_tag)::value;
+        const uint16_t* mid_u16 = reinterpret_cast<const uint16_t*>(mid_buf);
+        if (n_g_i <= 4)             launch_moe_dn_weighted_lanes<BITS, 4, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if (n_g_i <= 8)        launch_moe_dn_weighted_lanes<BITS, 8, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if ((n_g_i & 15) == 0) launch_moe_dn_weighted_lanes<BITS, 16, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if ((n_g_i & 7) == 0)  launch_moe_dn_weighted_lanes<BITS, 8, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if ((n_g_i & 3) == 0)  launch_moe_dn_weighted_lanes<BITS, 4, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if (n_g_i <= 16)       launch_moe_dn_weighted_lanes<BITS, 16, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else                        launch_moe_dn_weighted_lanes<BITS, 32, WM>(dn_p, dn_s0, dn_sc, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+    };
+    if (w_mode == 2)      run_dn(std::integral_constant<int, 2>{});
+    else if (w_mode == 1) run_dn(std::integral_constant<int, 1>{});
+    else                  run_dn(std::integral_constant<int, 0>{});
+
+    dim3 rgrid((H + 255) / 256, T);
+    if (x_is_bf16) f2_moe_reduce_topk_kernel<true><<<rgrid, 256, 0, stream>>>(dn_buf, out_u16, H, K_top);
+    else           f2_moe_reduce_topk_kernel<false><<<rgrid, 256, 0, stream>>>(dn_buf, out_u16, H, K_top);
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess, "f2_moe_swiglu_fused_fp16 launch failed");
+}
+
+torch::Tensor f2_moe_swiglu_fused_fp16(
+    torch::Tensor gu_p, torch::Tensor gu_s0, torch::Tensor gu_sc,
+    torch::Tensor dn_p, torch::Tensor dn_s0, torch::Tensor dn_sc,
+    torch::Tensor x_in,          // [T, H] (BF16 or FP16, contiguous)
+    torch::Tensor topk_ids,      // [T, K_top] (int64, contiguous)
+    torch::Tensor topk_weights,  // [T, K_top] (FP16, BF16, or FP32, contiguous)
+    torch::Tensor edge_u32,      // [1024 << bits]
+    torch::Tensor mid_scratch,   // [>= T*K_top, I] (FP16)
+    torch::Tensor dn_scratch,    // [>= T*K_top, H] (FP16)
+    int bits
+) {
+    int T = (int)x_in.size(0);
+    int H = (int)x_in.size(1);
+    int I = (int)(gu_p.size(1) / 2);
+    int n_g_h = (int)gu_p.size(2);
+    int n_g_i = (int)dn_p.size(2);
+    int K_top = (int)topk_ids.size(1);
+    bool x_is_bf16 = (x_in.scalar_type() == torch::kBFloat16);
+    int w_mode = (topk_weights.scalar_type() == torch::kFloat32) ? 2 : ((topk_weights.scalar_type() == torch::kBFloat16) ? 1 : 0);
+
+    auto out = torch::empty({T, H}, x_in.options());
+    cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+
+    const uint32_t* gu_p_ptr = (const uint32_t*)gu_p.data_ptr<int32_t>();
+    const int16_t* gu_s0_ptr = gu_s0.data_ptr<int16_t>();
+    const half* gu_sc_ptr    = (const half*)gu_sc.data_ptr<at::Half>();
+    const uint32_t* dn_p_ptr = (const uint32_t*)dn_p.data_ptr<int32_t>();
+    const int16_t* dn_s0_ptr = dn_s0.data_ptr<int16_t>();
+    const half* dn_sc_ptr    = (const half*)dn_sc.data_ptr<at::Half>();
+    const uint16_t* x_ptr    = (const uint16_t*)x_in.data_ptr();
+    const int64_t* ids_ptr   = topk_ids.data_ptr<int64_t>();
+    const void* w_ptr        = topk_weights.data_ptr();
+    const uint32_t* e_ptr    = (const uint32_t*)edge_u32.data_ptr<int32_t>();
+    half* mid_ptr            = (half*)mid_scratch.data_ptr<at::Half>();
+    half* dn_ptr             = (half*)dn_scratch.data_ptr<at::Half>();
+    uint16_t* out_ptr        = (uint16_t*)out.data_ptr();
+
+    if (bits == 2)      dispatch_moe_swiglu_fused<2>(gu_p_ptr, gu_s0_ptr, gu_sc_ptr, dn_p_ptr, dn_s0_ptr, dn_sc_ptr, x_ptr, ids_ptr, w_ptr, e_ptr, mid_ptr, dn_ptr, out_ptr, T, H, I, n_g_h, n_g_i, K_top, x_is_bf16, w_mode, stream);
+    else if (bits == 3) dispatch_moe_swiglu_fused<3>(gu_p_ptr, gu_s0_ptr, gu_sc_ptr, dn_p_ptr, dn_s0_ptr, dn_sc_ptr, x_ptr, ids_ptr, w_ptr, e_ptr, mid_ptr, dn_ptr, out_ptr, T, H, I, n_g_h, n_g_i, K_top, x_is_bf16, w_mode, stream);
+    else                dispatch_moe_swiglu_fused<4>(gu_p_ptr, gu_s0_ptr, gu_sc_ptr, dn_p_ptr, dn_s0_ptr, dn_sc_ptr, x_ptr, ids_ptr, w_ptr, e_ptr, mid_ptr, dn_ptr, out_ptr, T, H, I, n_g_h, n_g_i, K_top, x_is_bf16, w_mode, stream);
+    return out;
 }
 
 torch::Tensor f2_moe_gemv_v4_fp16(
@@ -1910,4 +2398,5 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("f2_decode_fast_into", &f2_decode_fast_into, "Zero-FP32-Intermediate Fast FP16/BF16 Unpack into Scratch");
     m.def("f2_decode_T_rows_fp16_into", &f2_decode_T_rows_fp16_into, "Zero-Permute Transposed Row-Slice FP16 Decode");
     m.def("f2_moe_gemv_v4_fp16", &f2_moe_gemv_v4_fp16, "1-Launch Fused 3D MoE Top-K Expert FP16 GEMV");
+    m.def("f2_moe_swiglu_fused_fp16", &f2_moe_swiglu_fused_fp16, "Ultra-Fused In-SMEM F2-Chirp128 + SwiGLU + Top-K Reduce MoE MLP (BF16/FP16)");
 }
