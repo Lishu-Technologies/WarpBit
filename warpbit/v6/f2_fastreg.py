@@ -77,6 +77,65 @@ class F2ChirpRotation:
         return torch.matmul(Wb, self.R.to(W.device)).reshape(M, N).to(W.dtype)
 
 
+# Deterministic 128-bit Rademacher mask derived from SHA256("WarpBit-v0.7-RandSign-H128")
+V7_RAND_SIGN_MASKS = (0x5E014053, 0x26D1FB64, 0x29F5F284, 0x86E7AD3A)
+
+
+def _v7_rand_sign_128() -> torch.Tensor:
+    """Deterministic +/-1 128-dim Rademacher sign vector matching CUDA v7_rand_sign128()."""
+    signs = [-1.0 if ((V7_RAND_SIGN_MASKS[i >> 5] >> (i & 31)) & 1) else 1.0 for i in range(128)]
+    return torch.tensor(signs, dtype=torch.float32)
+
+
+def v7_effective_bits(bits: int, in_features: int) -> float:
+    """Exact effective bits/weight for WarpBit v0.7 (zero-s0 + per-row FP16 scale)."""
+    if bits not in (2, 3, 4):
+        raise ValueError(f"bits must be 2, 3, or 4, got {bits}")
+    if in_features <= 0 or in_features % 128 != 0:
+        raise ValueError(f"in_features must be a positive multiple of 128, got {in_features}")
+    return (bits * 0.5) + (16.0 / float(in_features))
+
+
+class RandSignH128Rotation:
+    """WarpBit v0.7 Single-Pass Random-Sign Hadamard-128 Rotation: R = diag(s_v7) @ H_128.
+
+    - 128/128 full-support orthogonal dispersion (vs 64/128 for semi-bent F2-Chirp)
+    - 1x FWHT (7 butterfly stages -> 2x faster than F2-Chirp)
+    - Exact orthogonality: R @ R^T = I_128 -> (W @ R) @ (x @ R)^T == W @ x^T identically!
+    """
+
+    def __init__(self, device: torch.device | str = "cpu"):
+        H = _build_hadamard_128(device=device, dtype=torch.float32)
+        s = _v7_rand_sign_128().to(device)
+        self.s = s
+        self.R = s.unsqueeze(1) * H  # [128, 128]: diag(s) @ H_128
+        self.R_T = self.R.t().contiguous()
+
+    def forward_x(self, x: torch.Tensor) -> torch.Tensor:
+        orig = x.shape
+        n = orig[-1]
+        if n % 128 != 0:
+            raise ValueError(f"Dimension {n} must be a multiple of 128")
+        xf = x.reshape(-1, n // 128, 128).float()
+        return torch.matmul(xf, self.R.to(x.device)).reshape(orig).to(x.dtype)
+
+    def rotate_weight(self, W: torch.Tensor) -> torch.Tensor:
+        """Rotate columns of W [M, N]: W_rot = W @ R so (W @ R)(x @ R)^T == W x^T identically."""
+        M, N = W.shape
+        if N % 128 != 0:
+            raise ValueError(f"Weight in_features {N} must be a multiple of 128")
+        Wb = W.float().reshape(M, N // 128, 128)
+        return torch.matmul(Wb, self.R.to(W.device)).reshape(M, N).to(W.dtype)
+
+    def inverse_weight(self, W_rot: torch.Tensor) -> torch.Tensor:
+        """Inverse-rotate columns back to original basis: W = W_rot @ R^T."""
+        M, N = W_rot.shape
+        if N % 128 != 0:
+            raise ValueError(f"Weight in_features {N} must be a multiple of 128")
+        Wb = W_rot.float().reshape(M, N // 128, 128)
+        return torch.matmul(Wb, self.R_T.to(W_rot.device)).reshape(M, N).to(W_rot.dtype)
+
+
 @dataclass
 class VaultKey:
     """384-byte Native64 Gauge Key Vault:

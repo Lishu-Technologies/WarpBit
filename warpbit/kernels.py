@@ -59,6 +59,13 @@ def get_h4_lib() -> ctypes.CDLL:
             lib.launch_h4_f2chirp128_bf16.argtypes = [
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
             ]
+        if hasattr(lib, "launch_h4_randh128_fp16"):
+            lib.launch_h4_randh128_fp16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
+            lib.launch_h4_randh128_bf16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
         lib.launch_h4_project_fp16.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,

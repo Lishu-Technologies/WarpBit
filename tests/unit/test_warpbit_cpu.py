@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 import torch
 
-from warpbit.v6.f2_fastreg import F2ChirpRotation, F2FastRegLinear, VaultKey
+from warpbit.v6.f2_fastreg import (
+    F2ChirpRotation,
+    F2FastRegLinear,
+    RandSignH128Rotation,
+    VaultKey,
+    v7_effective_bits,
+)
 from warpbit.v6.infinite_ctx import WarpInfBudget
 from warpbit.v6.living_sidecar import CA3CA1Hippocampus
 from warpbit.v6.watermark import (
@@ -39,6 +45,32 @@ def test_f2_chirp_orthogonality_and_involution():
     # Invalid dimension must raise ValueError even under `python -O`
     with pytest.raises(ValueError, match="multiple of 128"):
         rot.forward_x(torch.randn(2, 100))
+
+
+def test_v7_rand_sign_h128_orthogonality_full_support_and_bitrate():
+    rot = RandSignH128Rotation(device="cpu")
+    eye = torch.eye(128, dtype=torch.float32)
+    # Exact orthogonality: R^T R == I and R R^T == I
+    assert float((rot.R.t() @ rot.R - eye).abs().max().item()) < 1e-5
+    assert float((rot.R @ rot.R.t() - eye).abs().max().item()) < 1e-5
+    # Full 128/128 nonzeros per row (every entry has exact magnitude 1/sqrt(128))
+    expected_mag = 128.0 ** -0.5
+    assert float((rot.R.abs() - expected_mag).abs().max().item()) < 1e-6
+
+    # Inner product invariance: (x R)(w R)^T == x w^T and exact roundtrip inverse
+    torch.manual_seed(1)
+    x = torch.randn(4, 256)
+    w = torch.randn(8, 256)
+    ref = x @ w.t()
+    rot_res = rot.forward_x(x) @ rot.rotate_weight(w).t()
+    assert float((ref - rot_res).abs().max().item()) < 1e-4
+    w_rt = rot.inverse_weight(rot.rotate_weight(w))
+    assert float((w - w_rt).abs().max().item()) < 1e-5
+
+    # v0.7 effective bitrate: zero-s0 + per-row FP16 scale (~2.0039 b/w at K=4096)
+    assert abs(v7_effective_bits(4, 4096) - 2.00390625) < 1e-9
+    assert abs(v7_effective_bits(3, 4096) - 1.50390625) < 1e-9
+    assert abs(v7_effective_bits(2, 4096) - 1.00390625) < 1e-9
 
 
 def test_vault_key_gray_cycle_and_determinism():

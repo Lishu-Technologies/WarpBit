@@ -2385,12 +2385,651 @@ torch::Tensor fused_gemv_v5_smem_fp16(
     return y_out;
 }
 
+// ==============================================================================
+// 10C. WARPBIT v0.7 ULTRA-LEAN KERNELS (Rand-Sign H_128 1x FWHT + Zero-s0 + Per-Row Scale)
+//      - Saves 0.246 b/w side-info (~2.004 b/w effective at 2b vs 2.25 b/w in v0.6!)
+//      - 2x faster SMEM rotation (1x FWHT instead of 2x FWHT), 128/128 full dispersion
+//      - Zero s0 HBM traffic, zero per-group scale HBM traffic (1 scale load per row!)
+// ==============================================================================
+__device__ __forceinline__ float v7_rand_sign128(int idx) {
+    constexpr uint32_t M0 = 0x5e014053u;
+    constexpr uint32_t M1 = 0x26d1fb64u;
+    constexpr uint32_t M2 = 0x29f5f284u;
+    constexpr uint32_t M3 = 0x86e7ad3au;
+    int w = idx >> 5;
+    uint32_t word = (w == 0) ? M0 : ((w == 1) ? M1 : ((w == 2) ? M2 : M3));
+    return ((word >> (idx & 31)) & 1u) ? -1.0f : 1.0f;
+}
+
+template <bool IS_BF16>
+__device__ __forceinline__ void load_and_randh128_to_smem(
+    const uint16_t* __restrict__ x_vec_u16,
+    float* __restrict__ s_x,
+    int n_groups,
+    int tid
+) {
+    const int warp_id = tid >> 5;
+    const int lane = tid & 31;
+    const int i0 = lane << 2;
+    constexpr float INV_SQRT128 = 0.08838834764831845f;
+    for (int g = warp_id; g < n_groups; g += 8) {
+        const int base = g * 128 + i0;
+        const uint2 raw = *reinterpret_cast<const uint2*>(x_vec_u16 + base);
+        float v0, v1, v2, v3;
+        if constexpr (IS_BF16) {
+            const wb_bf162* p2 = reinterpret_cast<const wb_bf162*>(&raw);
+            float2 f01 = wb_bf162_to_f32x2(p2[0]);
+            float2 f23 = wb_bf162_to_f32x2(p2[1]);
+            v0 = f01.x; v1 = f01.y; v2 = f23.x; v3 = f23.y;
+        } else {
+            const half* hp = reinterpret_cast<const half*>(&raw);
+            v0 = __half2float(hp[0]); v1 = __half2float(hp[1]);
+            v2 = __half2float(hp[2]); v3 = __half2float(hp[3]);
+        }
+        v0 *= v7_rand_sign128(i0 + 0);
+        v1 *= v7_rand_sign128(i0 + 1);
+        v2 *= v7_rand_sign128(i0 + 2);
+        v3 *= v7_rand_sign128(i0 + 3);
+        f2_fwht128_reg(v0, v1, v2, v3, lane);
+        s_x[base + 0] = v0 * INV_SQRT128;
+        s_x[base + 1] = v1 * INV_SQRT128;
+        s_x[base + 2] = v2 * INV_SQRT128;
+        s_x[base + 3] = v3 * INV_SQRT128;
+    }
+}
+
+template <int BITS>
+__global__ void viterbi_f2_encode_v7_kernel(
+    const float* __restrict__ X_norm,       // [G, 128] (normalized by row RMS!)
+    const int16_t* __restrict__ prev_src,   // [1024, B]
+    const uint8_t* __restrict__ prev_u,     // [1024, B]
+    const float* __restrict__ prev_e0,      // [1024, B]
+    const float* __restrict__ prev_e1,      // [1024, B]
+    uint8_t* __restrict__ back_slot_buf,    // [G, 64, 1024]
+    uint32_t* __restrict__ out_packed,      // [G, WPG]
+    float* __restrict__ out_q_raw,          // [G, 128] (unit-variance trellis codewords)
+    int G
+) {
+    constexpr int B = 1 << BITS;
+    constexpr int WPG = (BITS == 2) ? 4 : ((BITS == 3) ? 6 : 8);
+    int g = blockIdx.x;
+    if (g >= G) return;
+    int tid = threadIdx.x; // 256 threads
+
+    __shared__ float dp_a[1024];
+    __shared__ float dp_b[1024];
+    __shared__ float x_s[128];
+    __shared__ float q_s[128];
+    __shared__ uint8_t u_s[64];
+    __shared__ float red_val[256];
+    __shared__ int   red_idx[256];
+
+    if (tid < 128) x_s[tid] = X_norm[(size_t)g * 128 + tid];
+    // Fixed s0 = 0: eliminates 0.125 b/w s0 storage and HBM reads!
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        int d = tid + k * 256;
+        dp_a[d] = (d == 0) ? 0.0f : 1e20f;
+    }
+    __syncthreads();
+
+    uint8_t* back_g = back_slot_buf + (size_t)g * 64 * 1024;
+    float* dp_cur = dp_a;
+    float* dp_nxt = dp_b;
+
+    for (int t = 0; t < 64; ++t) {
+        float x0 = x_s[2 * t];
+        float x1 = x_s[2 * t + 1];
+        uint8_t* back_t = back_g + t * 1024;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            int d = tid + k * 256;
+            int base = d * B;
+            float best_c = 1e30f;
+            int best_sl = 0;
+            #pragma unroll
+            for (int sl = 0; sl < B; ++sl) {
+                int src = (int)prev_src[base + sl];
+                float d0 = x0 - prev_e0[base + sl];
+                float d1 = x1 - prev_e1[base + sl];
+                float c = dp_cur[src] + d0 * d0 + d1 * d1;
+                if (c < best_c) { best_c = c; best_sl = sl; }
+            }
+            dp_nxt[d] = best_c;
+            back_t[d] = (uint8_t)best_sl;
+        }
+        __syncthreads();
+        float* tmp = dp_cur; dp_cur = dp_nxt; dp_nxt = tmp;
+    }
+
+    float my_best = 1e30f;
+    int my_idx = 0;
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        int d = tid + k * 256;
+        float v = dp_cur[d];
+        if (v < my_best) { my_best = v; my_idx = d; }
+    }
+    red_val[tid] = my_best;
+    red_idx[tid] = my_idx;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride && red_val[tid + stride] < red_val[tid]) {
+            red_val[tid] = red_val[tid + stride];
+            red_idx[tid] = red_idx[tid + stride];
+        }
+        __syncthreads();
+    }
+
+    if (tid == 0) {
+        int cur = red_idx[0];
+        for (int t = 63; t >= 0; --t) {
+            int sl = (int)back_g[t * 1024 + cur];
+            int base = cur * B + sl;
+            q_s[2 * t] = prev_e0[base];
+            q_s[2 * t + 1] = prev_e1[base];
+            u_s[t] = prev_u[base];
+            cur = (int)prev_src[base];
+        }
+        pack_u_stream<BITS>(u_s, out_packed + (size_t)g * WPG);
+    }
+    __syncthreads();
+
+    if (tid < 128) {
+        out_q_raw[(size_t)g * 128 + tid] = q_s[tid];
+    }
+}
+
+std::vector<torch::Tensor> f2_encode_v7(
+    torch::Tensor X_norm,
+    torch::Tensor prev_src,
+    torch::Tensor prev_u,
+    torch::Tensor prev_e0,
+    torch::Tensor prev_e1,
+    torch::Tensor back_buf,
+    int bits
+) {
+    int G = (int)X_norm.size(0);
+    int wpg = (bits == 2) ? 4 : ((bits == 3) ? 6 : 8);
+    auto dev = X_norm.device();
+    auto out_packed = torch::empty({G, wpg}, torch::TensorOptions().dtype(torch::kInt32).device(dev));
+    auto out_q_raw  = torch::empty({G, 128}, torch::TensorOptions().dtype(torch::kFloat32).device(dev));
+    cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+
+    if (bits == 2) {
+        viterbi_f2_encode_v7_kernel<2><<<G, 256, 0, stream>>>(
+            X_norm.data_ptr<float>(), prev_src.data_ptr<int16_t>(), prev_u.data_ptr<uint8_t>(),
+            prev_e0.data_ptr<float>(), prev_e1.data_ptr<float>(), back_buf.data_ptr<uint8_t>(),
+            (uint32_t*)out_packed.data_ptr<int32_t>(), out_q_raw.data_ptr<float>(), G);
+    } else if (bits == 3) {
+        viterbi_f2_encode_v7_kernel<3><<<G, 256, 0, stream>>>(
+            X_norm.data_ptr<float>(), prev_src.data_ptr<int16_t>(), prev_u.data_ptr<uint8_t>(),
+            prev_e0.data_ptr<float>(), prev_e1.data_ptr<float>(), back_buf.data_ptr<uint8_t>(),
+            (uint32_t*)out_packed.data_ptr<int32_t>(), out_q_raw.data_ptr<float>(), G);
+    } else {
+        viterbi_f2_encode_v7_kernel<4><<<G, 256, 0, stream>>>(
+            X_norm.data_ptr<float>(), prev_src.data_ptr<int16_t>(), prev_u.data_ptr<uint8_t>(),
+            prev_e0.data_ptr<float>(), prev_e1.data_ptr<float>(), back_buf.data_ptr<uint8_t>(),
+            (uint32_t*)out_packed.data_ptr<int32_t>(), out_q_raw.data_ptr<float>(), G);
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess, "f2_encode_v7 launch failed");
+    return {out_q_raw, out_packed};
+}
+
+template <int BITS, bool OUT_IS_BF16>
+__global__ void f2_decode_v7_into_kernel(
+    const uint32_t* __restrict__ packed,    // [M, n_groups, WPG]
+    const half* __restrict__ sc_row,        // [M]
+    const uint32_t* __restrict__ edge_u32,  // [1024 << BITS]
+    uint16_t* __restrict__ out_u16,         // [M, n_groups * 128]
+    int M, int n_groups
+) {
+    constexpr int WPG = (BITS == 2) ? 4 : ((BITS == 3) ? 6 : 8);
+    constexpr float IH_SCALE = 0.1084652289f;
+    size_t g_idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    size_t total = (size_t)M * (size_t)n_groups;
+    if (g_idx >= total) return;
+
+    int row = (int)(g_idx / (size_t)n_groups);
+    const uint32_t* src = packed + g_idx * WPG;
+    uint32_t words[WPG];
+    #pragma unroll
+    for (int w = 0; w < WPG; ++w) words[w] = src[w];
+
+    int s = 0;
+    float sc = __half2float(sc_row[row]) * IH_SCALE;
+    uint16_t* dst = out_u16 + g_idx * 128;
+
+    #pragma unroll 4
+    for (int t = 0; t < 64; ++t) {
+        int u = unpack_sym<BITS>(words, t);
+        uint32_t ev = edge_u32[(s << BITS) | u];
+        s = (int)(ev & 0x3FFu);
+        float w0 = (float)(((int32_t)ev << 8) >> 24) * sc;
+        float w1 = (float)((int32_t)ev >> 24) * sc;
+        if constexpr (OUT_IS_BF16) {
+            dst[2 * t]     = wb_f32_to_bf16_u16(w0);
+            dst[2 * t + 1] = wb_f32_to_bf16_u16(w1);
+        } else {
+            half h0 = __float2half(w0);
+            half h1 = __float2half(w1);
+            dst[2 * t]     = *reinterpret_cast<uint16_t*>(&h0);
+            dst[2 * t + 1] = *reinterpret_cast<uint16_t*>(&h1);
+        }
+    }
+}
+
+void f2_decode_v7_into(
+    torch::Tensor packed,   // [M, n_groups, WPG] (int32, contiguous)
+    torch::Tensor sc_row,   // [M] (float16, contiguous)
+    torch::Tensor edge_u32, // [1024 << bits] (int32)
+    torch::Tensor out_buf,  // [M, n_groups * 128] (float16 or bfloat16)
+    int bits
+) {
+    int M = (int)packed.size(0);
+    int n_groups = (int)packed.size(1);
+    size_t total = (size_t)M * (size_t)n_groups;
+    int blocks = (int)((total + 255) / 256);
+    bool is_bf16 = (out_buf.scalar_type() == torch::kBFloat16);
+    cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+
+    const uint32_t* p_ptr = (const uint32_t*)packed.data_ptr<int32_t>();
+    const half* sc_ptr    = (const half*)sc_row.data_ptr<at::Half>();
+    const uint32_t* e_ptr = (const uint32_t*)edge_u32.data_ptr<int32_t>();
+    uint16_t* o_ptr       = (uint16_t*)out_buf.data_ptr();
+
+    if (is_bf16) {
+        if (bits == 2)      f2_decode_v7_into_kernel<2, true><<<blocks, 256, 0, stream>>>(p_ptr, sc_ptr, e_ptr, o_ptr, M, n_groups);
+        else if (bits == 3) f2_decode_v7_into_kernel<3, true><<<blocks, 256, 0, stream>>>(p_ptr, sc_ptr, e_ptr, o_ptr, M, n_groups);
+        else                f2_decode_v7_into_kernel<4, true><<<blocks, 256, 0, stream>>>(p_ptr, sc_ptr, e_ptr, o_ptr, M, n_groups);
+    } else {
+        if (bits == 2)      f2_decode_v7_into_kernel<2, false><<<blocks, 256, 0, stream>>>(p_ptr, sc_ptr, e_ptr, o_ptr, M, n_groups);
+        else if (bits == 3) f2_decode_v7_into_kernel<3, false><<<blocks, 256, 0, stream>>>(p_ptr, sc_ptr, e_ptr, o_ptr, M, n_groups);
+        else                f2_decode_v7_into_kernel<4, false><<<blocks, 256, 0, stream>>>(p_ptr, sc_ptr, e_ptr, o_ptr, M, n_groups);
+    }
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess, "f2_decode_v7_into launch failed");
+}
+
+template <int BITS, int LANES_PER_ROW, bool USE_SMEM_EDGE, bool X_IS_BF16>
+__global__ void f2_moe_gate_up_swiglu_v7_kernel(
+    const uint32_t* __restrict__ gu_p,      // [E, 2*I, n_groups, WPG]
+    const half* __restrict__ gu_sc_row,     // [E, 2*I] (per-row FP16 scale!)
+    const uint16_t* __restrict__ x_raw_u16, // [T, H] (FP16 or BF16)
+    const int64_t* __restrict__ topk_ids,   // [K_tot]
+    const uint32_t* __restrict__ edge_u32,  // [1024 << BITS]
+    half* __restrict__ mid_out,             // [K_tot, I]
+    int I, int n_groups, int K_top
+) {
+    constexpr int WPG = (BITS == 2) ? 4 : ((BITS == 3) ? 6 : 8);
+    constexpr int EDGE_N = 1024 << BITS;
+    constexpr int EDGE_V4 = EDGE_N / 4;
+    constexpr int THREADS = 256;
+    constexpr int ROWS_PER_BLK = THREADS / LANES_PER_ROW;
+    constexpr float IH_SCALE = 0.1084652289f;
+
+    extern __shared__ uint32_t smem_buf[];
+    const uint32_t* edge_lut;
+    float* s_x;
+    int tid = threadIdx.x;
+    if constexpr (USE_SMEM_EDGE) {
+        uint32_t* s_edge = smem_buf;
+        s_x = reinterpret_cast<float*>(s_edge + EDGE_N);
+        const uint4* edge_v4 = reinterpret_cast<const uint4*>(edge_u32);
+        uint4* s_edge_v4 = reinterpret_cast<uint4*>(s_edge);
+        #pragma unroll 4
+        for (int i = tid; i < EDGE_V4; i += THREADS) s_edge_v4[i] = edge_v4[i];
+        edge_lut = s_edge;
+    } else {
+        s_x = reinterpret_cast<float*>(smem_buf);
+        edge_lut = edge_u32;
+    }
+
+    int k_idx = blockIdx.y;
+    int e_id = (int)topk_ids[k_idx];
+    int t_idx = k_idx / K_top;
+    const uint16_t* x_vec = x_raw_u16 + (size_t)t_idx * (n_groups * 128);
+    load_and_randh128_to_smem<X_IS_BF16>(x_vec, s_x, n_groups, tid);
+    __syncthreads();
+
+    int sub_lane = tid & (LANES_PER_ROW - 1);
+    int rg_id = tid / LANES_PER_ROW;
+    int r = blockIdx.x * ROWS_PER_BLK + rg_id;
+    if (r >= I) return;
+
+    int M2 = 2 * I;
+    size_t gate_row = (size_t)e_id * M2 + (size_t)r;
+    size_t up_row   = (size_t)e_id * M2 + (size_t)(r + I);
+    size_t gate_base = gate_row * n_groups;
+    size_t up_base   = up_row * n_groups;
+    float acc_g = 0.0f;
+    float acc_u = 0.0f;
+
+    for (int g = sub_lane; g < n_groups; g += LANES_PER_ROW) {
+        const float2* xg2 = reinterpret_cast<const float2*>(s_x + g * 128);
+        {
+            const uint32_t* src = gu_p + (gate_base + (size_t)g) * WPG;
+            uint32_t words[WPG];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
+            int s = 0;
+            #pragma unroll 4
+            for (int t = 0; t < 64; ++t) {
+                int u = unpack_sym<BITS>(words, t);
+                uint32_t ev = edge_lut[(s << BITS) | u];
+                s = (int)(ev & 0x3FFu);
+                float q0 = (float)(((int32_t)ev << 8) >> 24);
+                float q1 = (float)((int32_t)ev >> 24);
+                float2 xv = xg2[t];
+                acc_g = fmaf(q0, xv.x, fmaf(q1, xv.y, acc_g));
+            }
+        }
+        {
+            const uint32_t* src = gu_p + (up_base + (size_t)g) * WPG;
+            uint32_t words[WPG];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
+            int s = 0;
+            #pragma unroll 4
+            for (int t = 0; t < 64; ++t) {
+                int u = unpack_sym<BITS>(words, t);
+                uint32_t ev = edge_lut[(s << BITS) | u];
+                s = (int)(ev & 0x3FFu);
+                float q0 = (float)(((int32_t)ev << 8) >> 24);
+                float q1 = (float)((int32_t)ev >> 24);
+                float2 xv = xg2[t];
+                acc_u = fmaf(q0, xv.x, fmaf(q1, xv.y, acc_u));
+            }
+        }
+    }
+    #pragma unroll
+    for (int off = LANES_PER_ROW >> 1; off > 0; off >>= 1) {
+        acc_g += WB_SHFL_DOWN_W(acc_g, off, LANES_PER_ROW);
+        acc_u += WB_SHFL_DOWN_W(acc_u, off, LANES_PER_ROW);
+    }
+    if (sub_lane == 0) {
+        acc_g *= (__half2float(gu_sc_row[gate_row]) * IH_SCALE);
+        acc_u *= (__half2float(gu_sc_row[up_row]) * IH_SCALE);
+        float silu_g = acc_g / (1.0f + expf(-acc_g));
+        mid_out[(size_t)k_idx * I + r] = __float2half(silu_g * acc_u);
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, bool USE_SMEM_EDGE, int W_MODE>
+__global__ void f2_moe_down_v7_weighted_kernel(
+    const uint32_t* __restrict__ dn_p,      // [E, H, n_groups, WPG]
+    const half* __restrict__ dn_sc_row,     // [E, H] (per-row FP16 scale!)
+    const uint16_t* __restrict__ mid_u16,   // [K_tot, I] (FP16)
+    const int64_t* __restrict__ topk_ids,   // [K_tot]
+    const void* __restrict__ topk_w_ptr,    // [K_tot]
+    const uint32_t* __restrict__ edge_u32,  // [1024 << BITS]
+    half* __restrict__ dn_out,              // [K_tot, H]
+    int H, int n_groups
+) {
+    constexpr int WPG = (BITS == 2) ? 4 : ((BITS == 3) ? 6 : 8);
+    constexpr int EDGE_N = 1024 << BITS;
+    constexpr int EDGE_V4 = EDGE_N / 4;
+    constexpr int THREADS = 256;
+    constexpr int ROWS_PER_BLK = (THREADS / LANES_PER_ROW) * 2;
+    constexpr float IH_SCALE = 0.1084652289f;
+
+    extern __shared__ uint32_t smem_buf[];
+    const uint32_t* edge_lut;
+    float* s_x;
+    int tid = threadIdx.x;
+    if constexpr (USE_SMEM_EDGE) {
+        uint32_t* s_edge = smem_buf;
+        s_x = reinterpret_cast<float*>(s_edge + EDGE_N);
+        const uint4* edge_v4 = reinterpret_cast<const uint4*>(edge_u32);
+        uint4* s_edge_v4 = reinterpret_cast<uint4*>(s_edge);
+        #pragma unroll 4
+        for (int i = tid; i < EDGE_V4; i += THREADS) s_edge_v4[i] = edge_v4[i];
+        edge_lut = s_edge;
+    } else {
+        s_x = reinterpret_cast<float*>(smem_buf);
+        edge_lut = edge_u32;
+    }
+
+    int k_idx = blockIdx.y;
+    int e_id = (int)topk_ids[k_idx];
+    float wk;
+    if constexpr (W_MODE == 2) {
+        wk = reinterpret_cast<const float*>(topk_w_ptr)[k_idx];
+    } else if constexpr (W_MODE == 1) {
+        wk = wb_bf16_u16_to_f32(reinterpret_cast<const uint16_t*>(topk_w_ptr)[k_idx]);
+    } else {
+        wk = __half2float(reinterpret_cast<const half*>(topk_w_ptr)[k_idx]);
+    }
+
+    const uint16_t* mid_vec = mid_u16 + (size_t)k_idx * (n_groups * 128);
+    load_and_randh128_to_smem<false>(mid_vec, s_x, n_groups, tid);
+    __syncthreads();
+
+    int sub_lane = tid & (LANES_PER_ROW - 1);
+    int rg_id = tid / LANES_PER_ROW;
+    int rg_per_blk = THREADS / LANES_PER_ROW;
+    int base_row = blockIdx.x * ROWS_PER_BLK + rg_id;
+
+    #pragma unroll
+    for (int r_step = 0; r_step < 2; ++r_step) {
+        int row = base_row + r_step * rg_per_blk;
+        if (row >= H) continue;
+        size_t dn_row = (size_t)e_id * H + (size_t)row;
+        size_t row_base = dn_row * n_groups;
+        float acc = 0.0f;
+        for (int g = sub_lane; g < n_groups; g += LANES_PER_ROW) {
+            const uint32_t* src = dn_p + (row_base + (size_t)g) * WPG;
+            uint32_t words[WPG];
+            if constexpr (WPG == 4) {
+                uint4 v = *reinterpret_cast<const uint4*>(src);
+                words[0] = v.x; words[1] = v.y; words[2] = v.z; words[3] = v.w;
+            } else if constexpr (WPG == 8) {
+                uint4 v0 = *reinterpret_cast<const uint4*>(src);
+                uint4 v1 = *reinterpret_cast<const uint4*>(src + 4);
+                words[0] = v0.x; words[1] = v0.y; words[2] = v0.z; words[3] = v0.w;
+                words[4] = v1.x; words[5] = v1.y; words[6] = v1.z; words[7] = v1.w;
+            } else {
+                #pragma unroll
+                for (int w = 0; w < WPG; ++w) words[w] = src[w];
+            }
+            int s = 0;
+            const float2* xg2 = reinterpret_cast<const float2*>(s_x + g * 128);
+            #pragma unroll 4
+            for (int t = 0; t < 64; ++t) {
+                int u = unpack_sym<BITS>(words, t);
+                uint32_t ev = edge_lut[(s << BITS) | u];
+                s = (int)(ev & 0x3FFu);
+                float q0 = (float)(((int32_t)ev << 8) >> 24);
+                float q1 = (float)((int32_t)ev >> 24);
+                float2 xv = xg2[t];
+                acc = fmaf(q0, xv.x, fmaf(q1, xv.y, acc));
+            }
+        }
+        #pragma unroll
+        for (int off = LANES_PER_ROW >> 1; off > 0; off >>= 1) {
+            acc += WB_SHFL_DOWN_W(acc, off, LANES_PER_ROW);
+        }
+        if (sub_lane == 0) {
+            float sc = __half2float(dn_sc_row[dn_row]) * IH_SCALE;
+            dn_out[(size_t)k_idx * H + row] = __float2half(acc * sc * wk);
+        }
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, bool X_IS_BF16>
+static void launch_moe_gu_swiglu_v7_lanes(
+    const uint32_t* gu_p, const half* gu_sc_row,
+    const uint16_t* x_u16, const int64_t* ids, const uint32_t* edge, half* mid_out,
+    int I, int n_groups, int K_tot, int K_top, cudaStream_t stream
+) {
+    size_t x_smem = (size_t)n_groups * 128u * 4u;
+    size_t full_smem = (size_t)(1024 << BITS) * 4u + x_smem;
+#if WARPBIT_HIP
+    constexpr size_t MAX_SAFE_SMEM = 28672u;
+#else
+    constexpr size_t MAX_SAFE_SMEM = 98304u;
+#endif
+    constexpr int ROWS_PER_BLK = 256 / LANES_PER_ROW;
+    dim3 grid((I + ROWS_PER_BLK - 1) / ROWS_PER_BLK, K_tot);
+    if (full_smem <= MAX_SAFE_SMEM) {
+        static size_t max_set = 0;
+        if (full_smem > max_set) {
+            WB_FUNC_SET_MAX_SMEM((f2_moe_gate_up_swiglu_v7_kernel<BITS, LANES_PER_ROW, true, X_IS_BF16>), full_smem);
+            max_set = full_smem;
+        }
+        f2_moe_gate_up_swiglu_v7_kernel<BITS, LANES_PER_ROW, true, X_IS_BF16><<<grid, 256, full_smem, stream>>>(
+            gu_p, gu_sc_row, x_u16, ids, edge, mid_out, I, n_groups, K_top
+        );
+    } else {
+        f2_moe_gate_up_swiglu_v7_kernel<BITS, LANES_PER_ROW, false, X_IS_BF16><<<grid, 256, x_smem, stream>>>(
+            gu_p, gu_sc_row, x_u16, ids, edge, mid_out, I, n_groups, K_top
+        );
+    }
+}
+
+template <int BITS, int LANES_PER_ROW, int W_MODE>
+static void launch_moe_dn_v7_weighted_lanes(
+    const uint32_t* dn_p, const half* dn_sc_row,
+    const uint16_t* mid_u16, const int64_t* ids, const void* w_ptr, const uint32_t* edge, half* dn_out,
+    int H, int n_groups, int K_tot, cudaStream_t stream
+) {
+    size_t x_smem = (size_t)n_groups * 128u * 4u;
+    size_t full_smem = (size_t)(1024 << BITS) * 4u + x_smem;
+#if WARPBIT_HIP
+    constexpr size_t MAX_SAFE_SMEM = 28672u;
+#else
+    constexpr size_t MAX_SAFE_SMEM = 98304u;
+#endif
+    constexpr int ROWS_PER_BLK = (256 / LANES_PER_ROW) * 2;
+    dim3 grid((H + ROWS_PER_BLK - 1) / ROWS_PER_BLK, K_tot);
+    if (full_smem <= MAX_SAFE_SMEM) {
+        static size_t max_set = 0;
+        if (full_smem > max_set) {
+            WB_FUNC_SET_MAX_SMEM((f2_moe_down_v7_weighted_kernel<BITS, LANES_PER_ROW, true, W_MODE>), full_smem);
+            max_set = full_smem;
+        }
+        f2_moe_down_v7_weighted_kernel<BITS, LANES_PER_ROW, true, W_MODE><<<grid, 256, full_smem, stream>>>(
+            dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_out, H, n_groups
+        );
+    } else {
+        f2_moe_down_v7_weighted_kernel<BITS, LANES_PER_ROW, false, W_MODE><<<grid, 256, x_smem, stream>>>(
+            dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_out, H, n_groups
+        );
+    }
+}
+
+template <int BITS>
+static void dispatch_moe_swiglu_v7(
+    const uint32_t* gu_p, const half* gu_sc_row,
+    const uint32_t* dn_p, const half* dn_sc_row,
+    const uint16_t* x_u16, const int64_t* ids, const void* w_ptr, const uint32_t* edge,
+    half* mid_buf, half* dn_buf, uint16_t* out_u16,
+    int T, int H, int I, int n_g_h, int n_g_i, int K_top,
+    bool x_is_bf16, int w_mode, cudaStream_t stream
+) {
+    int K_tot = T * K_top;
+    auto run_gu = [&](auto bf_tag) {
+        constexpr bool BF = decltype(bf_tag)::value;
+        if (n_g_h <= 4)             launch_moe_gu_swiglu_v7_lanes<BITS, 4, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if (n_g_h <= 8)        launch_moe_gu_swiglu_v7_lanes<BITS, 8, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if ((n_g_h & 15) == 0) launch_moe_gu_swiglu_v7_lanes<BITS, 16, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if ((n_g_h & 7) == 0)  launch_moe_gu_swiglu_v7_lanes<BITS, 8, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if ((n_g_h & 3) == 0)  launch_moe_gu_swiglu_v7_lanes<BITS, 4, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else if (n_g_h <= 16)       launch_moe_gu_swiglu_v7_lanes<BITS, 16, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+        else                        launch_moe_gu_swiglu_v7_lanes<BITS, 32, BF>(gu_p, gu_sc_row, x_u16, ids, edge, mid_buf, I, n_g_h, K_tot, K_top, stream);
+    };
+    if (x_is_bf16) run_gu(std::true_type{});
+    else           run_gu(std::false_type{});
+
+    auto run_dn = [&](auto wm_tag) {
+        constexpr int WM = decltype(wm_tag)::value;
+        const uint16_t* mid_u16 = reinterpret_cast<const uint16_t*>(mid_buf);
+        if (n_g_i <= 4)             launch_moe_dn_v7_weighted_lanes<BITS, 4, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if (n_g_i <= 8)        launch_moe_dn_v7_weighted_lanes<BITS, 8, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if ((n_g_i & 15) == 0) launch_moe_dn_v7_weighted_lanes<BITS, 16, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if ((n_g_i & 7) == 0)  launch_moe_dn_v7_weighted_lanes<BITS, 8, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if ((n_g_i & 3) == 0)  launch_moe_dn_v7_weighted_lanes<BITS, 4, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else if (n_g_i <= 16)       launch_moe_dn_v7_weighted_lanes<BITS, 16, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+        else                        launch_moe_dn_v7_weighted_lanes<BITS, 32, WM>(dn_p, dn_sc_row, mid_u16, ids, w_ptr, edge, dn_buf, H, n_g_i, K_tot, stream);
+    };
+    if (w_mode == 2)      run_dn(std::integral_constant<int, 2>{});
+    else if (w_mode == 1) run_dn(std::integral_constant<int, 1>{});
+    else                  run_dn(std::integral_constant<int, 0>{});
+
+    dim3 rgrid((H + 255) / 256, T);
+    if (x_is_bf16) f2_moe_reduce_topk_kernel<true><<<rgrid, 256, 0, stream>>>(dn_buf, out_u16, H, K_top);
+    else           f2_moe_reduce_topk_kernel<false><<<rgrid, 256, 0, stream>>>(dn_buf, out_u16, H, K_top);
+    TORCH_CHECK(cudaGetLastError() == cudaSuccess, "f2_moe_swiglu_v7_fp16 launch failed");
+}
+
+torch::Tensor f2_moe_swiglu_v7_fp16(
+    torch::Tensor gu_p, torch::Tensor gu_sc_row,
+    torch::Tensor dn_p, torch::Tensor dn_sc_row,
+    torch::Tensor x_in,          // [T, H] (BF16 or FP16, contiguous)
+    torch::Tensor topk_ids,      // [T, K_top] (int64, contiguous)
+    torch::Tensor topk_weights,  // [T, K_top] (FP16, BF16, or FP32, contiguous)
+    torch::Tensor edge_u32,      // [1024 << bits]
+    torch::Tensor mid_scratch,   // [>= T*K_top, I] (FP16)
+    torch::Tensor dn_scratch,    // [>= T*K_top, H] (FP16)
+    int bits
+) {
+    int T = (int)x_in.size(0);
+    int H = (int)x_in.size(1);
+    int I = (int)(gu_p.size(1) / 2);
+    int n_g_h = (int)gu_p.size(2);
+    int n_g_i = (int)dn_p.size(2);
+    int K_top = (int)topk_ids.size(1);
+    bool x_is_bf16 = (x_in.scalar_type() == torch::kBFloat16);
+    int w_mode = (topk_weights.scalar_type() == torch::kFloat32) ? 2 : ((topk_weights.scalar_type() == torch::kBFloat16) ? 1 : 0);
+
+    auto out = torch::empty({T, H}, x_in.options());
+    cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+
+    const uint32_t* gu_p_ptr = (const uint32_t*)gu_p.data_ptr<int32_t>();
+    const half* gu_sc_ptr    = (const half*)gu_sc_row.data_ptr<at::Half>();
+    const uint32_t* dn_p_ptr = (const uint32_t*)dn_p.data_ptr<int32_t>();
+    const half* dn_sc_ptr    = (const half*)dn_sc_row.data_ptr<at::Half>();
+    const uint16_t* x_ptr    = (const uint16_t*)x_in.data_ptr();
+    const int64_t* ids_ptr   = topk_ids.data_ptr<int64_t>();
+    const void* w_ptr        = topk_weights.data_ptr();
+    const uint32_t* e_ptr    = (const uint32_t*)edge_u32.data_ptr<int32_t>();
+    half* mid_ptr            = (half*)mid_scratch.data_ptr<at::Half>();
+    half* dn_ptr             = (half*)dn_scratch.data_ptr<at::Half>();
+    uint16_t* out_ptr        = (uint16_t*)out.data_ptr();
+
+    if (bits == 2)      dispatch_moe_swiglu_v7<2>(gu_p_ptr, gu_sc_ptr, dn_p_ptr, dn_sc_ptr, x_ptr, ids_ptr, w_ptr, e_ptr, mid_ptr, dn_ptr, out_ptr, T, H, I, n_g_h, n_g_i, K_top, x_is_bf16, w_mode, stream);
+    else if (bits == 3) dispatch_moe_swiglu_v7<3>(gu_p_ptr, gu_sc_ptr, dn_p_ptr, dn_sc_ptr, x_ptr, ids_ptr, w_ptr, e_ptr, mid_ptr, dn_ptr, out_ptr, T, H, I, n_g_h, n_g_i, K_top, x_is_bf16, w_mode, stream);
+    else                dispatch_moe_swiglu_v7<4>(gu_p_ptr, gu_sc_ptr, dn_p_ptr, dn_sc_ptr, x_ptr, ids_ptr, w_ptr, e_ptr, mid_ptr, dn_ptr, out_ptr, T, H, I, n_g_h, n_g_i, K_top, x_is_bf16, w_mode, stream);
+    return out;
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("upload_vault_key_state", &upload_vault_key_state, "Upload 384-byte Native64 Gauge Key Vault into GPU __constant__");
     m.def("build_f2_tables", &build_f2_tables, "Build 1024-state predecessor tables directly from GPU Vault");
     m.def("build_f2_edge_cache", &build_f2_edge_cache, "Expand 384B Vault into L1-resident packed edge cache (16/32/64KB)");
     m.def("f2_encode", &f2_encode, "1024-state SMEM CUDA Viterbi F2-FastReg Bit-Packed Encoder");
+    m.def("f2_encode_v7", &f2_encode_v7, "v0.7 Zero-s0 1024-state SMEM CUDA Viterbi Bit-Packed Encoder");
     m.def("f2_decode", &f2_decode, "Bit-Packed Zero-LUT F2-FastReg Decoder");
+    m.def("f2_decode_v7_into", &f2_decode_v7_into, "v0.7 Zero-s0 Per-Row-Scale Fast FP16/BF16 Unpack into Scratch");
     m.def("fused_gemv", &fused_gemv, "v1 Fused Register-Only Bit-Packed 0-LUT GEMV");
     m.def("fused_gemv_v2", &fused_gemv_v2, "v2 High-Throughput Coalesced SMEM-Vault Fused GEMV");
     m.def("fused_gemv_v3", &fused_gemv_v3, "v3 L1-Resident Vault-Cache + Multi-Row ILP Fused GEMV");
@@ -2400,4 +3039,5 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("f2_decode_T_rows_fp16_into", &f2_decode_T_rows_fp16_into, "Zero-Permute Transposed Row-Slice FP16 Decode");
     m.def("f2_moe_gemv_v4_fp16", &f2_moe_gemv_v4_fp16, "1-Launch Fused 3D MoE Top-K Expert FP16 GEMV");
     m.def("f2_moe_swiglu_fused_fp16", &f2_moe_swiglu_fused_fp16, "Ultra-Fused In-SMEM F2-Chirp128 + SwiGLU + Top-K Reduce MoE MLP (BF16/FP16)");
+    m.def("f2_moe_swiglu_v7_fp16", &f2_moe_swiglu_v7_fp16, "v0.7 Ultra-Lean In-SMEM RandSign-H128 + Zero-s0 + Per-Row-Scale SwiGLU MoE MLP");
 }

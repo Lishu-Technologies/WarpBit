@@ -181,6 +181,75 @@ __global__ void h4_f2chirp128_bf16_kernel(
     *reinterpret_cast<uint2*>(x_out + base) = out;
 }
 
+__device__ __forceinline__ float v7_rand_sign128(int idx) {
+    // Deterministic 128-bit Rademacher sign vector derived from SHA256("WarpBit-v0.7-RandSign-H128")
+    constexpr u32 M0 = 0x5e014053u;
+    constexpr u32 M1 = 0x26d1fb64u;
+    constexpr u32 M2 = 0x29f5f284u;
+    constexpr u32 M3 = 0x86e7ad3au;
+    int w = idx >> 5;
+    u32 word = (w == 0) ? M0 : ((w == 1) ? M1 : ((w == 2) ? M2 : M3));
+    return ((word >> (idx & 31)) & 1u) ? -1.0f : 1.0f;
+}
+
+// WarpBit v0.7 Ultra-Lean Single-Pass Random-Sign Hadamard-128: x_out = (x_in * s_v7) @ H_128 / sqrt(128)
+// 1x FWHT (7 butterfly stages -> 2x faster than F2-Chirp, 128/128 full support, exact orthogonality R R^T = I!)
+__global__ void h4_randh128_fp16_kernel(
+    const u16* __restrict__ x_in,
+    u16* __restrict__ x_out,
+    int total_blocks
+) {
+    const int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    if (warp_id >= total_blocks) return;
+    const int lane = threadIdx.x & 31;
+    const int i0 = lane << 2;
+    const size_t base = (size_t)warp_id * 128 + i0;
+
+    const uint2 raw = *reinterpret_cast<const uint2*>(x_in + base);
+    float v0 = h4_f32((u16)(raw.x & 0xffffu)) * v7_rand_sign128(i0 + 0);
+    float v1 = h4_f32((u16)(raw.x >> 16))     * v7_rand_sign128(i0 + 1);
+    float v2 = h4_f32((u16)(raw.y & 0xffffu)) * v7_rand_sign128(i0 + 2);
+    float v3 = h4_f32((u16)(raw.y >> 16))     * v7_rand_sign128(i0 + 3);
+
+    fwht128_inreg(v0, v1, v2, v3, lane);
+
+    constexpr float INV_SQRT128 = 0.08838834764831845f;
+    uint2 out;
+    out.x = (u32)h4_f16(v0 * INV_SQRT128) | ((u32)h4_f16(v1 * INV_SQRT128) << 16);
+    out.y = (u32)h4_f16(v2 * INV_SQRT128) | ((u32)h4_f16(v3 * INV_SQRT128) << 16);
+    *reinterpret_cast<uint2*>(x_out + base) = out;
+}
+
+__global__ void h4_randh128_bf16_kernel(
+    const wb_bf16* __restrict__ x_in,
+    wb_bf16* __restrict__ x_out,
+    int total_blocks
+) {
+    const int warp_id = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    if (warp_id >= total_blocks) return;
+    const int lane = threadIdx.x & 31;
+    const int i0 = lane << 2;
+    const size_t base = (size_t)warp_id * 128 + i0;
+
+    const uint2 raw = *reinterpret_cast<const uint2*>(x_in + base);
+    const wb_bf162* p2 = reinterpret_cast<const wb_bf162*>(&raw);
+    float2 f01 = wb_bf162_to_f32x2(p2[0]);
+    float2 f23 = wb_bf162_to_f32x2(p2[1]);
+    float v0 = f01.x * v7_rand_sign128(i0 + 0);
+    float v1 = f01.y * v7_rand_sign128(i0 + 1);
+    float v2 = f23.x * v7_rand_sign128(i0 + 2);
+    float v3 = f23.y * v7_rand_sign128(i0 + 3);
+
+    fwht128_inreg(v0, v1, v2, v3, lane);
+
+    constexpr float INV_SQRT128 = 0.08838834764831845f;
+    uint2 out;
+    wb_bf162* o2 = reinterpret_cast<wb_bf162*>(&out);
+    o2[0] = wb_f32x2_to_bf162(v0 * INV_SQRT128, v1 * INV_SQRT128);
+    o2[1] = wb_f32x2_to_bf162(v2 * INV_SQRT128, v3 * INV_SQRT128);
+    *reinterpret_cast<uint2*>(x_out + base) = out;
+}
+
 // Pack signed int8 q_int8[rows, k] (values in -8..7) into 100%-coalesced lane-major uint4 layout:
 //   q_tiled shape: [rows/16, k/128, 2(r0/r1), 32(lane)] of uint4 (= 4 u32 = 32 nibbles per lane!)
 // Each u32 holds 8 nibbles in Marlin-aligned order:
@@ -953,6 +1022,22 @@ void launch_h4_f2chirp128_bf16(const wb_bf16* x_in, wb_bf16* x_out, int n_rows, 
     wb_stream_t stream = (wb_stream_t)stream_ptr;
     const int warps_per_blk = 4;
     h4_f2chirp128_bf16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
+}
+
+void launch_h4_randh128_fp16(const u16* x_in, u16* x_out, int n_rows, int k, void* stream_ptr) {
+    const int total_blocks = n_rows * (k >> 7);
+    if (total_blocks <= 0) return;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
+    const int warps_per_blk = 4;
+    h4_randh128_fp16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
+}
+
+void launch_h4_randh128_bf16(const wb_bf16* x_in, wb_bf16* x_out, int n_rows, int k, void* stream_ptr) {
+    const int total_blocks = n_rows * (k >> 7);
+    if (total_blocks <= 0) return;
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
+    const int warps_per_blk = 4;
+    h4_randh128_bf16_kernel<<<(total_blocks + warps_per_blk - 1) / warps_per_blk, warps_per_blk * 32, 0, stream>>>(x_in, x_out, total_blocks);
 }
 
 void launch_h4_pack_tiled(const int8_t* q_in, uint4* q_tiled, int rows, int k, void* stream_ptr) {
