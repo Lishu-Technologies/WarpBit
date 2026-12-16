@@ -1,0 +1,20 @@
+﻿{
+  "format": "warpbit_v7_moe_native",
+  "version": "0.7.0",
+  "source_model": "zai-org/GLM-5.3-Flash",
+  "rotation": "rand_sign_h128",
+  "zero_s0": true,
+  "per_row_scale": true,
+  "data_free_checkpoint": true,
+  "expert_f2_payload_bits": 2.0,
+  "expert_effective_bits_k4096": 2.0039,
+  "expert_effective_bits_k1536": 2.0104,
+  "expert_sqnr_db": 11.089,
+  "dense_h4_sqnr_db": 19.875,
+  "gpu_weights_gib": 77.917,
+  "ple_cpu_gib": 0.0,
+  "expert_params": 311653564416,
+  "h4_params": 9292480512,
+  "raw_params": 376986462,
+  "elapsed_s": 3491.3
+}

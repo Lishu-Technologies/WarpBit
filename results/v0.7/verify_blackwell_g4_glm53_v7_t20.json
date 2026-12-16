@@ -1,0 +1,65 @@
+﻿{
+  "tag": "GLM-5.3-Flash-WarpBit-v0.7-T2.0",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 94.97 GiB, PyTorch 2.14.1+cu130, CUDA 13.0, transformers 5.28.0.dev0)",
+  "vram_gib": 76.374,
+  "peak_vram_gib": 80.57,
+  "wt2_ppl_16k_ctx512": 5.4342,
+  "wt2_tokens": 16352,
+  "nan_batches": 0,
+  "fusions": {
+    "moe_layers": 42,
+    "sib_h4": 242,
+    "bf16_lin": 157,
+    "mhc_sinkhorn": 90,
+    "rmsnorm": 113,
+    "rmsnorm_gated": 34,
+    "routers": 42,
+    "indexers": 11,
+    "kda_b1": 34
+  },
+  "micro": {
+    "lm_head_ms": 0.226,
+    "lm_head_gbps": 1446.0,
+    "moe_all_layers_ms": 8.96
+  },
+  "stage1_eager_tok_s": 30.18,
+  "stage2a_lean_tok_s": 34.71,
+  "stage2b_cuda_graph": {
+    "cuda_graph_ok": true,
+    "median_tok_s": 46.76,
+    "iqr_tok_s": 0.22,
+    "mean_tok_s": 46.98,
+    "runs_tok_s": [
+      46.69,
+      46.74,
+      46.76,
+      46.96,
+      47.75
+    ],
+    "tokens": 95,
+    "sample": "The user is asking about orthogonal pre-rotation and low-bit quantization error. This is a technical question related to quantization of neural networks, specifically about techniques like QuIP#, QuaRot, Hadamard rotations, etc.\n\nLet me think about what orthogonal pre-rotation does in the context of low-bit quantization:\n\nIn low-bit quantization (like 2-bit,"
+  },
+  "samples": [
+    {
+      "prompt": "Explain in two concise sentences why orthogonal pre-rotation reduces low-bit quantization error.",
+      "tokens": 96,
+      "sec": 3.2,
+      "tok_s": 30.01,
+      "output": "The user is asking about orthogonal pre-rotation and low-bit quantization error. This is a technical question related to quantization of neural networks, specifically about techniques like QuIP#, QuaRot, Hadamard rotations, etc.\n\nLet me think about what orthogonal pre-rotation does in the context of low-bit quantization:\n\nIn low-bit quantization (like 2-bit,"
+    },
+    {
+      "prompt": "用中文简要说明为什么 MoE 架构适合极低比特压缩，分两点回答。",
+      "tokens": 96,
+      "sec": 3.2,
+      "tok_s": 30.0,
+      "output": "The user is asking in Chinese: \"用中文简要说明为什么 MoE 架构适合极低比特压缩，分两点回答。\" — \"Briefly explain in Chinese why MoE architecture is suitable for extreme low-bit compression, answer in two points.\"\n\nThis is a technical question about Mixture-of-Experts (MoE) architecture and why it's suitable for extreme low-bit quantization/compression (like 1-bit, 1.58-bit, sub-1"
+    },
+    {
+      "prompt": "Write a clean Python function for binary search on a sorted list.",
+      "tokens": 96,
+      "sec": 3.14,
+      "tok_s": 30.54,
+      "output": "The user wants a clean Python function for binary search on a sorted list. Let me think about what makes a good, clean binary search implementation.\n\nKey considerations:\n1. The function should take a sorted list and a target value\n2. Return the index if found, or something indicating not found (commonly -1, or None)\n3. Should handle edge cases: empty list, s"
+    }
+  ]
+}
