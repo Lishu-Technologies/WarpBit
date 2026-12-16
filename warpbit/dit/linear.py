@@ -11,12 +11,15 @@ LTX-Video, FLUX, CogVideoX):
 
 from __future__ import annotations
 
+import logging
 import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from ..kernels import get_h4_lib, get_t25_lib, get_t25_1024s_lib
+
+_LOG = logging.getLogger("warpbit.dit")
 
 
 class _DiTScratchPool:
@@ -47,7 +50,8 @@ class _DiTScratchPool:
             try:
                 get_h4_lib()
                 self._native_h4_ok = True
-            except Exception:
+            except Exception as exc:
+                _LOG.warning("Native H4 CUDA library unavailable (%s); falling back to PyTorch unpack path.", exc)
                 self._native_h4_ok = False
         return self._native_h4_ok
 
@@ -57,7 +61,8 @@ class _DiTScratchPool:
                 get_h4_lib()
                 get_t25_lib()
                 self._native_t25_ok = True
-            except Exception:
+            except Exception as exc:
+                _LOG.warning("Native T2.5 CUDA library unavailable (%s); falling back to PyTorch unpack path.", exc)
                 self._native_t25_ok = False
         return self._native_t25_ok
 
@@ -67,7 +72,8 @@ class _DiTScratchPool:
                 get_h4_lib()
                 get_t25_1024s_lib()
                 self._native_t25_1024s_ok = True
-            except Exception:
+            except Exception as exc:
+                _LOG.warning("Native T2.5-1024S CUDA library unavailable (%s); falling back to PyTorch unpack path.", exc)
                 self._native_t25_1024s_ok = False
         return self._native_t25_1024s_ok
 

@@ -13,10 +13,19 @@ def _v6_build_dir() -> Path:
     env = os.environ.get("WARPBIT_V6_BUILD_DIR", "").strip()
     if env:
         p = Path(env)
-    else:
-        p = Path(__file__).resolve().parent.parent / "lib" / "_v6_ext"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+    pkg_dir = Path(__file__).resolve().parent.parent / "lib" / "_v6_ext"
+    try:
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        probe = pkg_dir / ".write_probe"
+        probe.touch()
+        probe.unlink(missing_ok=True)
+        return pkg_dir
+    except OSError:
+        cache_dir = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "warpbit" / "v6_ext"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir
 
 
 def _csrc_dir() -> Path:

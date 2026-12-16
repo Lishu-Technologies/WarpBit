@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "warpbit"
 version = "0.6.0"
-description = "WarpBit v0.6: Ultra-low-bit CUDA kernels (H4, T2.5, F2-FastReg-v3), Polyglot single-bitstream dual-brain superposition, anti-collusion watermarking, living CA3+CA1/FirstPersonMind sidecar, and O(L) Symplectic-Wave-Delta Triton backbone."
+description = "WarpBit v0.6: Ultra-low-bit CUDA, AMD ROCm/HIP & Triton inference kernels (H4, 256S Dual-Pipe, 1024S F2-FastReg-v3, WarpInf-F2) for LLMs, MoEs, and Image/Video DiTs."
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
 authors = [
-  { name = "WarpBit Team" },
+  { name = "Li, Shu (Lishu Technologies / WarpBit Team)", email = "contact@lishudijun.com" },
 ]
-keywords = ["llm", "dit", "video-generation", "wan2.2", "comfyui", "diffusers", "quantization", "cuda", "vllm", "trellis", "hadamard", "4bit", "2.5bit"]
+keywords = ["llm", "dit", "video-generation", "wan2.2", "comfyui", "diffusers", "quantization", "cuda", "rocm", "vllm", "trellis", "hadamard", "4bit", "2.5bit"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -22,19 +22,35 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-  "torch>=2.3",
+  "torch>=2.5",
   "safetensors>=0.4",
   "numpy>=1.24",
 ]
 
 [project.optional-dependencies]
+build = ["ninja>=1.11"]
+triton = ["triton>=3.0; platform_system == 'Linux'"]
 vllm = ["vllm>=0.30"]
 dit = ["diffusers>=0.35", "accelerate>=1.0", "transformers>=4.45", "imageio", "imageio-ffmpeg"]
 quant = ["transformers>=4.45", "datasets>=2.18", "tqdm>=4.66"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [project.scripts]
 warpbit = "warpbit.cli:main"
 
+[project.entry-points."vllm.general_plugins"]
+warpbit = "warpbit.vllm_plugin:register_vllm_plugin"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["warpbit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+markers = [
+  "gpu: marks tests requiring a live CUDA/ROCm GPU (deselect with '-m \"not gpu\"')",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"

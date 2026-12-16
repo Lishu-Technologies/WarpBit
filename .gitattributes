@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.cu text eol=lf
+*.h text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.cff text eol=lf
+*.toml text eol=lf
+*.png binary
+*.jpg binary
+*.webp binary
+*.mp4 binary

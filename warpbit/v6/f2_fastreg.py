@@ -1,9 +1,11 @@
-"""WarpBit v6 — F2-FastReg-v3 (384B Gauge Vault + L1-Resident Edge Cache + ILP=4) & F2-Chirp Rotation.
+"""WarpBit v6 — F2-FastReg-v3 (384B Keyed Gauge Vault + L1-Resident Edge Cache + ILP=4) & F2-Chirp Rotation.
 
-Empirically verified highlights:
-  - 384-byte persistent key state (keyspace > 2^387), expanded in <0.01 ms into 16/32/64 KB L1 edge cache.
-  - Beats cuBLAS BF16 by 1.60x - 1.92x on Qwen3.5-27B 89M layers across 1.00 / 1.50 / 2.00 b/w (7.1x-12.8x less VRAM).
-  - Zero-training F2-Chirp orthogonal pre-rotation (H_128 D_F2 H_128) outperforms FWHT-128 on W3A16 (+8.50% Zero-Shot).
+Engineering notes:
+  - 384-byte keyed state expanded in <0.01 ms into 16/32/64 KB L1 edge cache.
+  - NOTE: The open-source `VaultKey.from_passphrase` helper derives a deterministic 31-bit PRNG seed
+    for reproducible checkpoint binding / keyed codebook obfuscation (it is NOT a standalone cryptographic
+    DRM primitive, and group scales `sc_T` are stored in plaintext FP16).
+  - Zero-training F2-Chirp orthogonal pre-rotation (H_128 D_F2 H_128): exact involutory orthogonality.
 """
 
 from __future__ import annotations
@@ -58,14 +60,16 @@ class F2ChirpRotation:
     def forward_x(self, x: torch.Tensor) -> torch.Tensor:
         orig = x.shape
         n = orig[-1]
-        assert n % 128 == 0, f"Dimension {n} must be a multiple of 128"
+        if n % 128 != 0:
+            raise ValueError(f"Dimension {n} must be a multiple of 128")
         xf = x.reshape(-1, n // 128, 128).float()
         return torch.matmul(xf, self.R.to(x.device)).reshape(orig).to(x.dtype)
 
     def rotate_weight(self, W: torch.Tensor) -> torch.Tensor:
         """Rotate columns of W [M, N] so (W R^T)(x R^T)^T == W x^T identically!"""
         M, N = W.shape
-        assert N % 128 == 0
+        if N % 128 != 0:
+            raise ValueError(f"Weight in_features {N} must be a multiple of 128")
         Wb = W.float().reshape(M, N // 128, 128)
         return torch.matmul(Wb, self.R.to(W.device)).reshape(M, N).to(W.dtype)
 
@@ -86,6 +90,11 @@ class VaultKey:
 
     @classmethod
     def from_passphrase(cls, passphrase: str, name: str = "default") -> "VaultKey":
+        """Derive a deterministic 384-byte keyed codebook state from a passphrase.
+
+        Note: Preserves legacy 31-bit seed derivation for full checkpoint compatibility.
+        Provides keyed codebook obfuscation, not cryptographic security.
+        """
         h = hashlib.sha256(passphrase.encode("utf-8")).digest()
         seed = int.from_bytes(h[:8], "little") % (2**31 - 1)
         rng = np.random.default_rng(seed)
@@ -140,7 +149,8 @@ class F2FastRegLinear(nn.Module):
         ilp_rows: int = 4,
     ):
         super().__init__()
-        assert in_features % 128 == 0
+        if in_features % 128 != 0:
+            raise ValueError(f"in_features ({in_features}) must be a multiple of 128")
         self.in_features = in_features
         self.out_features = out_features
         self.rate = rate
@@ -154,7 +164,7 @@ class F2FastRegLinear(nn.Module):
         self.register_buffer("packed_T", torch.zeros((self.n_groups, self.wpg, out_features), dtype=torch.int32))
         self.register_buffer("s0_T", torch.zeros((self.n_groups, out_features), dtype=torch.int16))
         self.register_buffer("sc_T", torch.zeros((self.n_groups, out_features), dtype=torch.float16))
-        self.register_buffer("edge_u32", torch.zeros((1024 << self.bits,), dtype=torch.int32))
+        self.register_buffer("edge_u32", torch.zeros((1024 << self.bits,), dtype=torch.int32), persistent=False)
         self._chirp: F2ChirpRotation | None = None
 
     def _ensure_chirp(self, device: torch.device) -> F2ChirpRotation:

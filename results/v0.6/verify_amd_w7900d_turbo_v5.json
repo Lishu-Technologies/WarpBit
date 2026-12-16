@@ -1,0 +1,97 @@
+{
+  "gpu": "AMD Radeon Graphics (gfx1100, 48 CUs, 47.98 GiB, PyTorch 2.10.0+rocm7.2.4.git3d3aa833, HIP 7.2.53211, transformers 5.24.0)",
+  "models": {
+    "Qwen3.5-122B-A10B-WarpBit-T1.5": {
+      "tag": "Qwen3.5-122B-A10B-WarpBit-T1.5",
+      "gpu": "AMD Radeon Graphics (gfx1100, 48 CUs, 47.98 GiB, PyTorch 2.10.0+rocm7.2.4.git3d3aa833, HIP 7.2.53211, transformers 5.24.0)",
+      "vram_gib": 26.915,
+      "fusions": {
+        "sib_h4": 96,
+        "bf16_lin": 120,
+        "routers": 48,
+        "gdn_b1": 36,
+        "moe_blk": 48,
+        "hc_res": 0,
+        "qsa_idx": 0
+      },
+      "stage1_v5_eager_tok_s": 30.47,
+      "stage2a_v5_lean_tok_s": 35.16,
+      "stage2b_v5_hip_graph": {
+        "hip_graph_ok": true,
+        "hip_graph_tok_s": 38.61,
+        "tokens": 80,
+        "sec": 2.07,
+        "sample": "Orthogonal pre-rotation aligns the data distribution with the quantization grid, minimizing the distortion caused by rounding errors during low-bit conversion. By decorrelating features and equalizing variance across dimensions, it ensures that quantization noise is distributed uniformly rather than concentrating on specific sensitive weights. This structura"
+      },
+      "samples": [
+        {
+          "prompt": "Explain in 3 concise sentences why orthogonal pre-rotation improves low-bit neural network quantization.",
+          "tokens": 77,
+          "sec": 2.52,
+          "tok_s": 30.51,
+          "output": "Orthogonal pre-rotation aligns the weight distribution with the quantization grid, minimizing the geometric distance between real weights and their quantized approximations. This alignment reduces quantization-induced noise and preserves the critical information flow within the network's layers. Consequently, it enables lower-bit precision models to maintain"
+        },
+        {
+          "prompt": "用三句简洁的中文解释为什么稀疏混合专家（MoE）大模型特别适合极低比特压缩。",
+          "tokens": 84,
+          "sec": 2.78,
+          "tok_s": 30.23,
+          "output": "1. 稀疏激活机制使得模型在推理时仅调用少量专家，大幅降低了需要被压缩的活跃参数规模。\n2. 未激活的专家参数在静态存储中可被直接量化或丢弃，无需承担推理时的计算开销。\n3. 这种“按需激活”的特性天然契合极低比特压缩策略，能在保持精度的同时显著减少显存占用。\n"
+        },
+        {
+          "prompt": "Write a clean Python function `binary_search(arr, target)` returning the index or -1 in O(log n) time.",
+          "tokens": 96,
+          "sec": 3.13,
+          "tok_s": 30.67,
+          "output": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Perform binary search on a sorted list `arr` to find `target`.\n    Returns the index of `target` if found, otherwise -1.\n    Time complexity: O(log n)\n    \"\"\"\n    left, right = 0, len(arr) - 1\n\n    while left <= right:\n        mid = (left + right) // 2\n        if arr"
+        }
+      ]
+    },
+    "Qwen3.8-Flash-Next-WarpBit-T2.0": {
+      "tag": "Qwen3.8-Flash-Next-WarpBit-T2.0",
+      "gpu": "AMD Radeon Graphics (gfx1100, 48 CUs, 47.98 GiB, PyTorch 2.10.0+rocm7.2.4.git3d3aa833, HIP 7.2.53211, transformers 5.24.0)",
+      "vram_gib": 35.955,
+      "fusions": {
+        "sib_h4": 96,
+        "bf16_lin": 422,
+        "routers": 48,
+        "gdn_b1": 36,
+        "moe_blk": 0,
+        "hc_res": 97,
+        "qsa_idx": 12
+      },
+      "stage1_v5_eager_tok_s": 18.15,
+      "stage2a_v5_lean_tok_s": 20.84,
+      "stage2b_v5_hip_graph": {
+        "hip_graph_ok": true,
+        "hip_graph_tok_s": 25.64,
+        "tokens": 71,
+        "sec": 2.77,
+        "sample": "Orthogonal pre-rotation preserves the model's output accuracy while redistributing activation outliers into a more uniform distribution. This smoothing effect reduces the dynamic range of activations, allowing them to be represented with fewer bits without significant precision loss. Consequently, the quantization error is minimized, enabling robust low-bit "
+      },
+      "samples": [
+        {
+          "prompt": "Explain in 3 concise sentences why orthogonal pre-rotation improves low-bit neural network quantization.",
+          "tokens": 74,
+          "sec": 4.1,
+          "tok_s": 18.03,
+          "output": "Orthogonal pre-rotation preserves the model's output accuracy while redistributing activation outliers into a more uniform, Gaussian-like distribution. This smoothing effect significantly reduces the dynamic range of activations, allowing them to be represented with fewer bits without severe clipping or precision loss. Consequently, the quantization error is"
+        },
+        {
+          "prompt": "用三句简洁的中文解释为什么稀疏混合专家（MoE）大模型特别适合极低比特压缩。",
+          "tokens": 96,
+          "sec": 5.27,
+          "tok_s": 18.22,
+          "output": "1. **激活稀疏性**：MoE架构每次推理仅激活少量专家，大幅降低了实际参与计算的参数量，从而显著减少了量化过程中的信息损失与误差累积。\n2. **专家独立性**：各专家模块相对独立，允许针对不同专家进行差异化或更激进的极低比特量化，避免了全局统一量化带来的性能瓶颈。\n3. **路由机制优势**：门控网络可动态选择最适配的量化专家，使得模型在"
+        },
+        {
+          "prompt": "Write a clean Python function `binary_search(arr, target)` returning the index or -1 in O(log n) time.",
+          "tokens": 96,
+          "sec": 5.27,
+          "tok_s": 18.21,
+          "output": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Perform binary search on a sorted array to find the target value.\n    \n    Args:\n        arr: A sorted list of comparable elements.\n        target: The value to search for.\n    \n    Returns:\n        The index of the target in arr if found, otherwise -1.\n    \"\"\"\n    left = 0\n    right = len(arr) - 1\n    \n "
+        }
+      ]
+    }
+  }
+}

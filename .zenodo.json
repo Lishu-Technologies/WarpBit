@@ -2,7 +2,7 @@
   "title": "WarpBit v0.6: Hardware-Native Sub-Bit AI Inference Engine & WarpInf-F2 Infinite Context",
   "description": "Open-core CUDA/Triton sub-bit inference engine for LLMs, MoE, Omni-Audio, and Image/Video DiTs on single 12 GB consumer GPUs (H4 Parallel, 256S Dual-Pipeline, 1024S Ultra-Low-Bit) with WarpInf-F2 hardware-adaptive 1M-10M+ infinite context.",
   "upload_type": "software",
-  "license": "agpl-3.0-only",
+  "license": "agpl-3.0-or-later",
   "creators": [
     {
       "name": "Li, Shu",

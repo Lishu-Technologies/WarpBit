@@ -33,6 +33,11 @@ _QUANT_SUFFIXES = (
     ".t1024_p",
     ".t1024_s0",
     ".t1024_sc",
+    ".f2_p",
+    ".f2_s0",
+    ".f2_sc",
+    ".f2_256_p",
+    ".f2_256_s",
     ".bias",
 )
 _SPLIT_SUFFIXES = ("",) + _QUANT_SUFFIXES + (".weight",)

@@ -1,0 +1,93 @@
+{
+  "verified_at": "2026-12-15T17:58:00+08:00",
+  "hardware": {
+    "device": "Hygon DCU BW",
+    "arch": "gfx936:sramecc+:xnack-",
+    "compute_units": 80,
+    "vram_gib": 63.98,
+    "dtk_module": "compiler/dtk/25.04.2",
+    "pytorch": "2.4.1+das.opt2.dtk2504",
+    "hip": "6.1.25065",
+    "platform": "SCNet National Supercomputing Center (hx1hdnormal01, single DCU)"
+  },
+  "core_kernels_gfx936": {
+    "hip_so_built": [
+      "libwarpbit_h4.so",
+      "libwarpbit_256s.so",
+      "libwarpbit_infkv.so",
+      "libwarpbit_zc.so"
+    ],
+    "f2_chirp_orthogonality_inf_err": 5.96e-08,
+    "f2_fastreg_v3_dense_1p5b_parity_err": 7.15e-07,
+    "warpinf_f2_1m_niah": {
+      "tokens": 1048576,
+      "recall": "5/5 (100%)",
+      "mean_needle_cos": 0.9391,
+      "gpu_1m_scan_ms": 0.257,
+      "e2e_1m_decode_ram_ms": 5.95,
+      "nvme_pread_tier2_ms": 3.4,
+      "peak_vram_mib": 153.0,
+      "vault_correct_key_cos": 0.88532,
+      "vault_tampered_key_cos": 0.06227
+    }
+  },
+  "qwen35_122b_a10b_warpbit_t15": {
+    "repo_hf": "Jugan1996/Qwen3.5-122B-A10B-WarpBit-T1.5",
+    "repo_ms": "jugan96/Qwen3.5-122B-A10B-WarpBit-T1.5",
+    "n_shards": 7,
+    "n_tensors": 4062,
+    "resident_vram_gib": 27.769,
+    "peak_vram_gib": 27.836,
+    "free_hbm_headroom_gib": 36.14,
+    "nan_inf_tensors": 0,
+    "moe_kernel": "f2_moe_gemv_v4_fp16 (bits=3, 1.50b, 256E Top-8, 48L)",
+    "moe_gate_up_parity_cos": 1.0,
+    "moe_gate_up_rel_err": 0.000194,
+    "moe_down_parity_cos": 1.0,
+    "moe_down_rel_err": 0.000209,
+    "moe_1layer_ms": 0.5173,
+    "moe_48layers_ms": 24.83,
+    "h4_lm_head_shape": [248320, 3072],
+    "h4_lm_head_parity_cos": 1.0,
+    "h4_lm_head_rel_err": 0.000274,
+    "h4_lm_head_ms": 0.7115,
+    "h4_lm_head_gbps": 552.8
+  },
+  "qwen38_flash_next_warpbit_t20": {
+    "repo_hf": "Jugan1996/Qwen3.8-Flash-Next-WarpBit-T2.0",
+    "repo_ms": "jugan96/Qwen3.8-Flash-Next-WarpBit-T2.0",
+    "n_gpu_shards": 9,
+    "n_ple_cpu_shards": 7,
+    "n_tensors": 227612,
+    "resident_vram_gib": 36.283,
+    "peak_vram_gib": 36.292,
+    "free_hbm_headroom_gib": 27.69,
+    "nan_inf_tensors": 0,
+    "moe_kernel": "f2_moe_gemv_v4_fp16 (bits=4, 2.00b, 512E Top-10, 48L, <64KB LDS-safe)",
+    "moe_gate_up_parity_cos": 1.0,
+    "moe_gate_up_rel_err": 0.000205,
+    "moe_down_parity_cos": 1.0,
+    "moe_down_rel_err": 0.000204,
+    "moe_1layer_ms": 0.2982,
+    "moe_48layers_ms": 14.31,
+    "h4_lm_head_shape": [248320, 2560],
+    "h4_lm_head_parity_cos": 1.0,
+    "h4_lm_head_rel_err": 0.000273,
+    "h4_lm_head_ms": 0.5893,
+    "h4_lm_head_gbps": 556.2,
+    "cpu_ple_int4_g32": {
+      "shards": 128,
+      "dim": 160,
+      "groups": 5,
+      "group_size": 32,
+      "rows_per_shard": 2500012,
+      "lookup_1tok_16ngram_ms": 3.308,
+      "gpu_vram_gib": 0.0
+    }
+  },
+  "upstream_fixes_validated": [
+    "warpbit/vllm_plugin.py: explicit torch.library.custom_op schema for PyTorch 2.4 + Python 3.10 PEP 563 compatibility",
+    "csrc/f2_fastreg_v3.cu: automatic L1/L2 edge_lut fallback when full_smem_bytes > 64KB AMD/Hygon LDS cap (fixes 2.00b bits=4 MoE on all ROCm/HIP GPUs)",
+    "csrc/h4_kernels.cu: native portable 4-lane sub-warp HIP/Turing h4_project_fp16_kernel (fixes B<=8 H4-Chirp GEMV on all AMD ROCm, Hygon DCU, and sm_75 GPUs)"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "timestamp_utc": "2026-12-14T18:29:20Z",
+  "platform": "SaladCloud Consumer AMD RDNA 4 (ROCm 7.14)",
+  "backend": "ROCm/HIP",
+  "gpu_name": "AMD Radeon RX 9070 XT",
+  "arch": "gfx1201",
+  "gcn_arch_full": "gfx1201",
+  "vram_gb": 15.81,
+  "hipcc": "HIP version: 7.14.60850-0000000",
+  "torch_version": "2.11.0+rocm7.14.0",
+  "torch_hip": "7.14.60850",
+  "built_shared_libs": [
+    "libwarpbit_256s.so",
+    "libwarpbit_h4.so",
+    "libwarpbit_infkv.so",
+    "libwarpbit_zc.so"
+  ],
+  "h4_chirp128_bf16_roundtrip_max_err": 0.007812,
+  "h4_chirp128_bf16_ms": 0.064,
+  "h4_chirp128_bf16_gbps": 524.2,
+  "verify_warpbit_v6_passed": true,
+  "verify_warpinf_1m_passed": true,
+  "verify_warpbit_v6_stdout": "=== WarpBit v0.6.0 End-to-End GPU Verification (AMD Radeon RX 9070 XT) ===\n[1/6] F2-Chirp Orthogonality ||R^T R - I||_inf = 5.96e-08  [PASS]\n[2/6] Compiling/Loading F2-FastReg-v3 CUDA kernel & testing 1.50b GEMV (17408x5120 = 89.1M) ...\n      F2-FastReg-v3 (1.50b, 89.1M): parity_err=3.04e-06 | v3=0.156ms vs cuBLAS BF16=0.296ms (speedup=1.90x!)  [PASS]\n[3/6] Compiling/Loading Polyglot CUDA kernel & packing TWO 100% independent matrices into ONE 2.00b stream ...\n      Polyglot 2.00b Dual-Brain: SQNR_A=5.821 dB, SQNR_B=5.818 dB | cos(A,gtA)=0.870, cos(B,gtB)=0.865, cross=+0.021 | swap=4.6us  [PASS]\n[4/6] Testing Zero-Requantization Anti-Collusion Watermark (20 clients, 3-client collusion + 2% noise) ...\n      Anti-Collusion (3 colluders + 2% noise): embed=1.91ms | detected=['client_11', 'client_17', 'client_03'] | culprit_min_z=116.8 vs innocent_max_z=0.72 (0 FP!)  [PASS]\n[5/6] Testing Living Sidecar CA3 1-Bit Hippocampus & Live Hot-Edit ...\n      CA3 Hippocampus: hit=True (slot=4, ham=0.926) | hot_edit=0.0004ms -> 'Secret fact #4 UPDATED: code=9999' | random_FP=False  [PASS]\n[6/6] Testing O(L) Content-Wave Symplectic-Delta SSM Causality + NativeOrthoYBZ Optimizer ...\n      Mod-17 Strict Causality prefix_diff=2.38e-07 (0.0!) | Mod-18 NativeOrthoYBZ step OK  [PASS]\n\n=== ALL 6/6 WARPBIT v0.6 GPU VERIFICATION TESTS PASSED! ===\n",
+  "verify_warpinf_1m_stdout": "\n=== TEST 1: Gauge-Invariant F2-Chirp Fidelity Under 20-Sigma RoPE Outliers ===\n  D=128 | Naive Unrotated INT2 cos=0.16306 | WarpInf-F2 2-bit (7.11x) cos=0.68700 (rel=0.8339)\n  D=128 | Naive Unrotated INT2 cos=0.16306 | WarpInf-F2 4-bit (3.76x) cos=0.98288 (rel=0.1850)\n  D=256 | Naive Unrotated INT2 cos=0.55553 | WarpInf-F2 2-bit (7.11x) cos=0.91036 (rel=0.4175)\n  D=256 | Naive Unrotated INT2 cos=0.55553 | WarpInf-F2 4-bit (3.76x) cos=0.99380 (rel=0.1117)\n\n=== TEST 2: 384-Byte Native64 Vault Cryptographic Lock ===\n  Correct 384B Vault Key cos = 0.88580 | Tampered Key cos = 0.04666\n\n=== TEST 3: True 1,048,576-Token (1M) & 2,097,152-Token (2M) NIAH Recall, Speed & O(1) VRAM ===\n  Needle @ page   820 (tok   52480 / 1,048,576, Tier-2 RAM) | value_cos=0.93709 | 1M_decode_lat=2.32 ms | HIT\n  Needle @ page  4096 (tok  262144 / 1,048,576, Tier-2 RAM) | value_cos=0.94082 | 1M_decode_lat=2.31 ms | HIT\n  Needle @ page  8192 (tok  524288 / 1,048,576, Tier-2 RAM) | value_cos=0.93784 | 1M_decode_lat=2.30 ms | HIT\n  Needle @ page 12288 (tok  786432 / 1,048,576, Tier-2 RAM) | value_cos=0.94135 | 1M_decode_lat=2.33 ms | HIT\n  Needle @ page 15560 (tok  995840 / 1,048,576, Tier-1 GPU) | value_cos=0.93839 | 1M_decode_lat=2.24 ms | HIT\n  [1M Summary] Recall=5/5 (100%) | 1M GPU Scan=0.261 ms | E2E 1M Decode=2.30 ms | Peak VRAM=229.0 MiB | Tier2 Spills=14336 | Ingest=5.73s\n  [NVMe os.pread Tier-2 Proof] Evicted page 3 recall cos=0.93709 in 6.19 ms!\n\n=== TEST 4: Unified Hardware-Adaptive Auto-VRAM Profiles Across ALL 3 Aces (RTX 3060 12 GB) ===\n  Ace 1: H4 (Qwen3.5-9B, 4.30 GiB weights -> 6.5 GiB free)\n     -> Tier-1 GPU Pool: 1,390,976 tokens resident (7.11x shrink vs FP16 32.0 GiB -> 4.50 GiB @ 1M!) + Tier-2 Infinite NVMe (1,389,888+ indexed)\n  Ace 2: 256S Dual-Pipe (Qwen3.8-27B, 8.14 GiB weights -> 2.8 GiB free)\n     -> Tier-1 GPU Pool: 240,640 tokens resident (7.11x shrink vs FP16 64.0 GiB -> 9.00 GiB @ 1M!) + Tier-2 Infinite NVMe (733,952+ indexed)\n  Ace 3: 1024S MoE (Qwen4-35B-A3B, 6.92 GiB weights -> 3.8 GiB free)\n     -> Tier-1 GPU Pool: 1,296,256 tokens resident (7.11x shrink vs FP16 20.0 GiB -> 2.81 GiB @ 1M!) + Tier-2 Infinite NVMe (1,295,680+ indexed)\n  Ace 3 Tight (8 GB GPU: 1.0 GiB free VRAM!)\n     -> Tier-1 GPU Pool: 277,184 tokens resident (7.11x shrink vs FP16 20.0 GiB -> 2.81 GiB @ 1M!) + Tier-2 Infinite NVMe (838,848+ indexed)\n\n=== ALL WARPINF-F2 INFINITE CONTEXT TESTS PASSED (7.95s) -> /mnt/d/antigravity/WarpBit/output/verify_warpinf_f2_infinite.json ===\n"
+}

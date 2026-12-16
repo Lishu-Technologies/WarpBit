@@ -1,0 +1,69 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3060",
+  "test1_fidelity": {
+    "D128": {
+      "naive_int2_cos": 0.37035,
+      "warpinf_2bit_cos": 0.75929,
+      "warpinf_2bit_rel_err": 0.73838,
+      "warpinf_4bit_cos": 0.98569,
+      "warpinf_4bit_rel_err": 0.17024
+    },
+    "D256": {
+      "naive_int2_cos": 0.56593,
+      "warpinf_2bit_cos": 0.89669,
+      "warpinf_2bit_rel_err": 0.45214,
+      "warpinf_4bit_cos": 0.99298,
+      "warpinf_4bit_rel_err": 0.11936
+    }
+  },
+  "test2_vault_lock": {
+    "correct_key_cos": 0.8888,
+    "wrong_key_cos": 0.00203
+  },
+  "test3_1m_niah": {
+    "tokens_tested": 1048576,
+    "niah_recall": "5/5",
+    "mean_needle_cos": 0.9391,
+    "gpu_1m_scan_ms": 0.538,
+    "e2e_1m_decode_ms": 9.079,
+    "peak_vram_1m_mib": 162.1,
+    "tier2_spills": 14336,
+    "nvme_tier2_cos": 0.93709,
+    "nvme_tier2_ms": 3.288
+  },
+  "test4_three_aces": [
+    {
+      "profile": "Ace 1: H4 (Qwen3.5-9B, 4.30 GiB weights -> 6.5 GiB free)",
+      "ace_track": "h4",
+      "free_vram_gib": 6.5,
+      "tier1_gpu_tokens": 1390976,
+      "fp16_1m_gib": 32.0,
+      "warpinf_2bit_1m_gib": 4.5
+    },
+    {
+      "profile": "Ace 2: 256S Dual-Pipe (Qwen3.8-27B, 8.14 GiB weights -> 2.8 GiB free)",
+      "ace_track": "256s",
+      "free_vram_gib": 2.8,
+      "tier1_gpu_tokens": 240640,
+      "fp16_1m_gib": 64.0,
+      "warpinf_2bit_1m_gib": 9.0
+    },
+    {
+      "profile": "Ace 3: 1024S MoE (Qwen4-35B-A3B, 6.92 GiB weights -> 3.8 GiB free)",
+      "ace_track": "1024s",
+      "free_vram_gib": 3.8,
+      "tier1_gpu_tokens": 1296256,
+      "fp16_1m_gib": 20.0,
+      "warpinf_2bit_1m_gib": 2.81
+    },
+    {
+      "profile": "Ace 3 Tight (8 GB GPU: 1.0 GiB free VRAM!)",
+      "ace_track": "1024s",
+      "free_vram_gib": 1.0,
+      "tier1_gpu_tokens": 277184,
+      "fp16_1m_gib": 20.0,
+      "warpinf_2bit_1m_gib": 2.81
+    }
+  ],
+  "total_elapsed_s": 6.86
+}

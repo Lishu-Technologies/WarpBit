@@ -1423,7 +1423,13 @@ def install_vllm_patch() -> bool:
         return True
     try:
         from vllm.model_executor.model_loader.base_loader import BaseModelLoader
-    except ImportError:
+    except ImportError as exc:
+        import logging
+        logging.getLogger("warpbit.vllm").warning(
+            "WarpBit vLLM hook skipped: failed to import vllm BaseModelLoader (%s). "
+            "Verify vLLM >= 0.30 is installed.",
+            exc,
+        )
         return False
 
     orig_load_model = BaseModelLoader.load_model
@@ -1470,3 +1476,8 @@ def install_vllm_patch() -> bool:
     BaseModelLoader.load_model = patched_load_model
     _PATCHED = True
     return True
+
+
+def register_vllm_plugin() -> None:
+    """Standard vLLM general_plugins entry point (`[project.entry-points."vllm.general_plugins"]`)."""
+    install_vllm_patch()

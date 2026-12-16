@@ -21,7 +21,9 @@ def find_lib_dir() -> Path:
     if env_dir:
         candidates.append(Path(env_dir))
     pkg_dir = Path(__file__).resolve().parent
+    cache_dir = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "warpbit" / "lib"
     candidates.append(pkg_dir / "lib")
+    candidates.append(cache_dir)
     candidates.append(pkg_dir.parent / "csrc")
     for cand in candidates:
         if (cand / "libwarpbit_h4.so").exists() or (cand / "libh4_kernels.so").exists():

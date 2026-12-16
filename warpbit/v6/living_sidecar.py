@@ -29,7 +29,12 @@ class RetrievalResult:
 
 
 class CA3CA1Hippocampus:
-    """Token-Normalized, Bank-Centered Dual-Layer (L14 x L24) 1-Bit Fast Episodic Memory (128 bytes/fact)."""
+    """Prototype Token-Normalized, Bank-Centered Dual-Layer (L14 x L24) 1-Bit Fast Episodic Memory.
+
+    Note: The packed 1-bit binary signature occupies 128 bytes/fact (2 x 512 bits). This prototype
+    Python reference implementation also retains FP32 vectors in `_raw1`/`_raw2` for debugging and
+    inspection; production deployments should drop raw buffers after hashing.
+    """
 
     def __init__(
         self,

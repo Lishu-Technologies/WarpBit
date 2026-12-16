@@ -15,7 +15,16 @@ from .linear import (
     set_dit_fast_fp16_acc,
 )
 from .loader import load_warpbit_dit_into_module, patch_dit_module_from_safetensors
-from .sage_attn import warpbit_sage_attention, warpbit_sage_sdpa_context
+
+try:
+    from .sage_attn import warpbit_sage_attention, warpbit_sage_sdpa_context
+except ImportError:
+    def warpbit_sage_attention(*args, **kwargs):  # type: ignore[misc]
+        raise ImportError("warpbit_sage_attention requires `triton` (Linux/WSL2).")
+
+    def warpbit_sage_sdpa_context(*args, **kwargs):  # type: ignore[misc]
+        from contextlib import nullcontext
+        return nullcontext()
 
 __all__ = [
     "WarpBitH4DiTLinear",

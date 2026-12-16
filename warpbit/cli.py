@@ -18,7 +18,7 @@ def _with_plugin_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
     pkg_dir = str(Path(__file__).resolve().parent)
     prev = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{pkg_dir}:{prev}" if prev else pkg_dir
+    env["PYTHONPATH"] = f"{pkg_dir}{os.pathsep}{prev}" if prev else pkg_dir
     if extra:
         env.update(extra)
     return env
@@ -63,13 +63,20 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         print("vLLM            : NOT INSTALLED (pip install vllm)")
     lib_dir = find_lib_dir()
     print(f"Kernel lib dir  : {lib_dir}")
-    for name in ("libwarpbit_h4.so", "libwarpbit_t25.so", "libwarpbit_t25_1024s.so", "libwarpbit_zc.so"):
+    for name in (
+        "libwarpbit_h4.so",
+        "libwarpbit_t25.so",
+        "libwarpbit_t25_1024s.so",
+        "libwarpbit_zc.so",
+        "libwarpbit_256s.so",
+        "libwarpbit_infkv.so",
+    ):
         p = lib_dir / name
         status = f"OK ({p.stat().st_size / 1024:.0f} KB)" if p.exists() else "MISSING (run `warpbit build`)"
-        print(f"  - {name:<20}: {status}")
+        print(f"  - {name:<24}: {status}")
     csrc_dir = Path(__file__).resolve().parent.parent / "csrc"
     print("WarpBit v6 Extensions:")
-    for name in ("f2_fastreg_v3.cu", "polyglot_f2_kernels.cu"):
+    for name in ("f2_fastreg_v3.cu", "polyglot_f2_kernels.cu", "warpinf_f2_kv.cu"):
         p = csrc_dir / name
         print(f"  - {name:<24}: {'READY' if p.exists() else 'MISSING'}")
     return 0
@@ -154,12 +161,12 @@ def main() -> int:
     p_doc.set_defaults(func=cmd_doctor)
 
     p_serve = sub.add_parser("serve", help="Launch OpenAI-compatible vLLM API server with WarpBit auto-loaded")
-    p_serve.add_argument("model", help="Path to WarpBit H4-G128 or T2.5 checkpoint directory")
+    p_serve.add_argument("model", help="Path to WarpBit v0.6 (H4 / 256S / 1024S / MoE) or legacy checkpoint directory")
     p_serve.add_argument("vllm_args", nargs=argparse.REMAINDER, help="Additional flags passed through to `vllm serve`")
     p_serve.set_defaults(func=cmd_serve)
 
     p_smoke = sub.add_parser("smoke", help="Run a quick end-to-end generation smoke test on a checkpoint")
-    p_smoke.add_argument("model", help="Path to WarpBit H4-G128 or T2.5 checkpoint directory")
+    p_smoke.add_argument("model", help="Path to WarpBit v0.6 (H4 / 256S / 1024S / MoE) or legacy checkpoint directory")
     p_smoke.add_argument("--max-model-len", type=int, default=2048)
     p_smoke.add_argument("--max-num-seqs", type=int, default=4)
     p_smoke.add_argument("--max-tokens", type=int, default=96)

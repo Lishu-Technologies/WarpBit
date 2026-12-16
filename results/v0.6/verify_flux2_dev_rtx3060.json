@@ -1,0 +1,27 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3060",
+  "model": "FLUX.2-dev-WarpBit-T2.5",
+  "resolution": "1024x1024 (4096 img + 256 txt tokens)",
+  "orig_bf16_gib": 60.02,
+  "quant_gib": 8.97,
+  "shrink_x": 6.69,
+  "quantized_ratio_pct": 99.47,
+  "quantized_linear_count": 199,
+  "weighted_mean_rmse_pct": 25.05,
+  "load_s": 62.8,
+  "resident_gib": 8.97,
+  "bf16_opt_latency_s": 13.4851,
+  "bf16_opt_peak_gib": 10.699,
+  "full_turbo_latency_s": 11.3462,
+  "full_turbo_peak_gib": 10.766,
+  "full_turbo_speedup_x": 1.19,
+  "sage_hits": 56,
+  "sage_total": 56,
+  "cos_vs_bf16_opt": 0.999481,
+  "finite": true,
+  "out_shape": [
+    1,
+    4096,
+    128
+  ]
+}

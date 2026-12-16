@@ -2,9 +2,9 @@ cff-version: 1.2.0
 title: "WarpBit v0.6: Hardware-Native Sub-Bit AI Inference Engine & WarpInf-F2 Infinite Context"
 message: "If you use WarpBit, WarpInf-F2, or any WarpBit pre-compressed checkpoints in your research or engineering, please cite this software."
 type: software
-version: "0.6.1"
-date-released: "2026-12-14"
-license: "AGPL-3.0"
+version: "0.6.0"
+date-released: "2026-12-16"
+license: "AGPL-3.0-or-later"
 repository-code: "https://github.com/Lishu-Technologies/WarpBit"
 url: "https://github.lishudijun.com/"
 authors:

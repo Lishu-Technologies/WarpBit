@@ -40,8 +40,13 @@ __device__ __forceinline__ void ih_decode_pair_raw(u32 w, float& z0, float& z1) 
 __device__ __forceinline__ float t_f32(u16 v) { float x; asm("cvt.f32.f16 %0, %1;" : "=f"(x) : "h"(v)); return x; }
 __device__ __forceinline__ u16 t_f16(float v) { u16 x; asm("cvt.rn.f16.f32 %0, %1;" : "=h"(x) : "f"(v)); return x; }
 __device__ __forceinline__ void mma_f16(float (&d)[4], u32 a0, u32 a1, u32 a2, u32 a3, u32 b0, u32 b1) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
     asm("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
         : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+#else
+    (void)d; (void)a0; (void)a1; (void)a2; (void)a3; (void)b0; (void)b1;
+    __trap();
+#endif
 }
 __device__ __forceinline__ u32 tail_state8_from_hi16(u32 hi16) {
     return (((hi16 >> 6) & 7u) << 5) | ((hi16 >> 11) & 31u);

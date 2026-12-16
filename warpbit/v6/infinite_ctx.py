@@ -107,8 +107,10 @@ class WarpInfBudget:
         device: str | torch.device = "cuda",
     ) -> "WarpInfBudget":
         """Automatically size Tier-0 / Tier-1 / Tier-2 from the GPU's remaining free VRAM."""
-        assert head_dim in (128, 256), f"WarpInf-F2 supports head_dim in (128, 256), got {head_dim}"
-        assert bits_mode in (2, 4), f"bits_mode must be 2 or 4, got {bits_mode}"
+        if head_dim not in (128, 256):
+            raise ValueError(f"WarpInf-F2 supports head_dim in (128, 256), got {head_dim}")
+        if bits_mode not in (2, 4):
+            raise ValueError(f"bits_mode must be 2 or 4, got {bits_mode}")
 
         if vram_budget_gib is None:
             free_b, _total_b = torch.cuda.mem_get_info(device)
@@ -702,6 +704,8 @@ class WarpInfF2LayerCache:
                             self._load_t2_page_to_gpu_dst(pid, h, j, g_kp, g_km, g_vp, g_vm)
 
         # Step 2: Register-Fused Online-Softmax Attention in F2-Chirp Space (0 FP16 KV materialization!)
+        if D not in (128, 256):
+            raise ValueError(f"WarpInf-F2 CUDA kernel requires head_dim in (128, 256), got {D}")
         o_out = torch.empty((H_q, D), device=self.device, dtype=torch.float16)
         self.lib.warpinf_set_vault_keys(*self.vault_subkeys)
         self.lib.launch_warpinf_fused_decode_attn_fp16(

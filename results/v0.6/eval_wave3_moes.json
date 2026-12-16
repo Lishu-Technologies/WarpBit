@@ -1,0 +1,128 @@
+{
+  "Qwen3-Coder-30B-A3B-WarpBit-T1.5": {
+    "model": "Qwen3-Coder-30B-A3B-WarpBit-T1.5",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "gpu_weights_gib": 6.664,
+    "expert_sqnr_db": 8.871,
+    "dense_h4_chirp_sqnr_db": 19.844,
+    "resident_vram_gib": 6.79,
+    "peak_vram_gib": 6.886,
+    "wt2_ppl": 18.0161,
+    "wt2_tokens": 16352,
+    "b1_decode_tok_s": 19.84,
+    "python_pass1_pct": 90.0,
+    "python_passed": 9,
+    "python_total": 10,
+    "python_details": [
+      {
+        "task": "two_sum",
+        "pass": true
+      },
+      {
+        "task": "is_palindrome",
+        "pass": true
+      },
+      {
+        "task": "fib",
+        "pass": true
+      },
+      {
+        "task": "merge_intervals",
+        "pass": true
+      },
+      {
+        "task": "binary_search",
+        "pass": true
+      },
+      {
+        "task": "valid_parens",
+        "pass": false
+      },
+      {
+        "task": "max_subarray",
+        "pass": true
+      },
+      {
+        "task": "gcd_list",
+        "pass": true
+      },
+      {
+        "task": "flatten",
+        "pass": true
+      },
+      {
+        "task": "top_k_frequent",
+        "pass": true
+      }
+    ],
+    "sample_preview": "```python\nfrom collections import OrderedDict\n\nclass LRUCache:\n    def __init__(self, capacity):\n        self.capacity = capacity\n        self.cache = OrderedDict()\n    \n    def get(self, key):\n        if key in self.cache:\n            # Move to end (most recently used)\n            self.cache.move_to_end(key)\n            return self.cache[key]\n        return -1\n    \n    def put(self, key, value):\n"
+  },
+  "GLM-4.7-Flash-WarpBit-T1.5": {
+    "model": "GLM-4.7-Flash-WarpBit-T1.5",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "gpu_weights_gib": 7.336,
+    "expert_sqnr_db": 8.873,
+    "dense_h4_chirp_sqnr_db": 19.877,
+    "resident_vram_gib": 7.024,
+    "peak_vram_gib": 7.1,
+    "wt2_ppl": 23.5063,
+    "wt2_tokens": 16352,
+    "b1_decode_tok_s": 14.38,
+    "python_pass1_pct": 80.0,
+    "python_passed": 8,
+    "python_total": 10,
+    "python_details": [
+      {
+        "task": "two_sum",
+        "pass": true,
+        "preview": "```python def two_sum(nums, target):     \"\"\"     Returns a sorted list of two distinct 0-based indices whose values sum to target.     \"\"\"     # Create a dictio"
+      },
+      {
+        "task": "is_palindrome",
+        "pass": true,
+        "preview": "```python def is_palindrome(s):     \"\"\"     Determines if a string is a palindrome, ignoring case and non-alphanumeric characters.          Args:         s (str"
+      },
+      {
+        "task": "fib",
+        "pass": true,
+        "preview": "```python def fib(n):     if n == 0 or n == 1:         return n     a = 0     b = 1     for _ in range(2, n+1):         c = a + b         a = b         b = c   "
+      },
+      {
+        "task": "merge_intervals",
+        "pass": true,
+        "preview": "```python def merge_intervals(iv):     \"\"\"     Merges overlapping intervals sorted by start.      Args:         iv: A list of intervals, where each interval is "
+      },
+      {
+        "task": "binary_search",
+        "pass": true,
+        "preview": "```python def binary_search(arr, target):     \"\"\"     Performs binary search on a sorted array to find the index of the target value.          Args:         arr"
+      },
+      {
+        "task": "valid_parens",
+        "pass": true,
+        "preview": "```python def valid_parens(s):     stack = []     for char in s:         if char == '(':             stack.append('(')         elif char == '[':             sta"
+      },
+      {
+        "task": "max_subarray",
+        "pass": true,
+        "preview": "```python def max_subarray(nums):     \"\"\"     Returns the maximum contiguous subarray sum (Kadane's Algorithm).          Args:         nums (list): List of numb"
+      },
+      {
+        "task": "gcd_list",
+        "pass": false,
+        "preview": "```python def gcd_list(nums):     \"\"\"     Returns the greatest common divisor (GCD) of a non-empty list of positive integers.          Args:         nums (list)"
+      },
+      {
+        "task": "flatten",
+        "pass": true,
+        "preview": "```python def flatten(lst):     \"\"\"     Recursively flattens a nested list of integers.     \"\"\"     result = []     for element in lst:         if isinstance(el"
+      },
+      {
+        "task": "top_k_frequent",
+        "pass": false,
+        "preview": "```python def top_k_frequent(nums, k):     \"\"\"     Returns the k most frequent elements sorted by frequency descending then value ascending.     \"\"\"     # Step "
+      }
+    ],
+    "sample_preview": "The user wants a concise Python implementation of an LRU (Least Recently Used) cache.\nThe requirements are:\n1.  **Concise**: The code should be short and readable.\n2.  **O(1)**: Both the `get` (retrieve value) and `put` (add/update value) operations must be constant time.\n\nThe standard approach for an O(1) LRU cache in Python is using a combination of a **doubly linked list** (for tracking access "
+  }
+}

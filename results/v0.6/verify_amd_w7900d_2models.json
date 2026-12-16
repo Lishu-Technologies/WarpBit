@@ -1,0 +1,115 @@
+{
+  "gpu": "AMD Radeon Graphics (gfx1100, 47.98 GiB, PyTorch 2.10.0+rocm7.2.4.git3d3aa833, HIP 7.2.53211, transformers 5.24.0)",
+  "models": {
+    "Qwen3.5-122B-A10B-WarpBit-T1.5": {
+      "tag": "Qwen3.5-122B-A10B-WarpBit-T1.5",
+      "gpu": "AMD Radeon Graphics (gfx1100, 47.98 GiB, PyTorch 2.10.0+rocm7.2.4.git3d3aa833, HIP 7.2.53211, transformers 5.24.0)",
+      "level1": {
+        "n_shards": 7,
+        "n_tensors": 4062,
+        "load_s": 6.3,
+        "res_gib": 27.769,
+        "peak_gib": 27.836,
+        "nan_inf": 0
+      },
+      "level1b": {
+        "bits": 3,
+        "E": 256,
+        "top_k": 8,
+        "moe_1l_ms": 0.3781,
+        "moe_48l_ms": 18.15,
+        "moe_cos": 1.0,
+        "h4_lm_ms": 0.519,
+        "h4_lm_gbps": 758.2,
+        "h4_cos": 1.0
+      },
+      "level2_e2e": {
+        "e2e_supported": true,
+        "model_class": "Qwen3_5MoeForCausalLM",
+        "e2e_vram_gib": 27.746,
+        "peak_vram_gib": 32.253,
+        "avg_decode_tok_s": 11.28,
+        "wt2_test_ppl": 7.1762,
+        "wt2_tokens": 16352,
+        "samples": [
+          {
+            "prompt": "Explain in 3 concise sentences why orthogonal pre-rotation improves low-bit neural network quantization.",
+            "tokens": 82,
+            "sec": 7.25,
+            "tok_s": 11.31,
+            "output": "Orthogonal pre-rotation aligns the data distribution with the quantization grid, minimizing the geometric distance between real weights and their quantized approximations. This alignment reduces quantization-induced noise and preserves the critical information needed for accurate inference in low-bit settings. Consequently, it enables higher model accuracy with fewer bits by ensuring that the quan"
+          },
+          {
+            "prompt": "用三句简洁的中文解释为什么稀疏混合专家（MoE）大模型特别适合极低比特压缩。",
+            "tokens": 84,
+            "sec": 7.47,
+            "tok_s": 11.25,
+            "output": "1. 稀疏激活机制使得模型在推理时仅调用少量专家，大幅降低了需要被压缩的活跃参数规模。\n2. 未激活的专家参数在静态存储中可被直接量化或丢弃，无需承担推理时的计算开销。\n3. 这种“按需激活”的特性天然契合极低比特压缩策略，能在保持精度的同时显著减少显存占用。\n"
+          },
+          {
+            "prompt": "Write a clean Python function `binary_search(arr, target)` returning the index or -1 in O(log n) time.",
+            "tokens": 96,
+            "sec": 8.51,
+            "tok_s": 11.28,
+            "output": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Perform binary search on a sorted list `arr` to find `target`.\n    Returns the index of `target` if found, otherwise -1.\n    Time complexity: O(log n)\n    \"\"\"\n    left, right = 0, len(arr) - 1\n\n    while left <= right:\n        mid = (left + right) // 2\n        if arr"
+          }
+        ]
+      }
+    },
+    "Qwen3.8-Flash-Next-WarpBit-T2.0": {
+      "tag": "Qwen3.8-Flash-Next-WarpBit-T2.0",
+      "gpu": "AMD Radeon Graphics (gfx1100, 47.98 GiB, PyTorch 2.10.0+rocm7.2.4.git3d3aa833, HIP 7.2.53211, transformers 5.24.0)",
+      "level1": {
+        "n_shards": 9,
+        "n_tensors": 227612,
+        "load_s": 24.5,
+        "res_gib": 36.316,
+        "peak_gib": 36.325,
+        "nan_inf": 0
+      },
+      "level1b": {
+        "bits": 4,
+        "E": 512,
+        "top_k": 10,
+        "moe_1l_ms": 0.265,
+        "moe_48l_ms": 12.72,
+        "moe_cos": 1.0,
+        "h4_lm_ms": 0.435,
+        "h4_lm_gbps": 754.3,
+        "h4_cos": 1.0
+      },
+      "level2_e2e": {
+        "e2e_supported": true,
+        "model_class": "Qwen4ExpForCausalLM",
+        "e2e_vram_gib": 35.326,
+        "peak_vram_gib": 37.515,
+        "avg_decode_tok_s": 8.37,
+        "wt2_test_ppl": 4.0141,
+        "wt2_tokens": 16352,
+        "samples": [
+          {
+            "prompt": "Explain in 3 concise sentences why orthogonal pre-rotation improves low-bit neural network quantization.",
+            "tokens": 74,
+            "sec": 8.82,
+            "tok_s": 8.39,
+            "output": "Orthogonal pre-rotation preserves the model's output accuracy while redistributing activation outliers into a more uniform, Gaussian-like distribution. This smoothing effect significantly reduces the dynamic range of activations, allowing them to be represented with fewer bits without severe clipping or precision loss. Consequently, the quantization error is minimized, enabling high-fidelity infer"
+          },
+          {
+            "prompt": "用三句简洁的中文解释为什么稀疏混合专家（MoE）大模型特别适合极低比特压缩。",
+            "tokens": 96,
+            "sec": 11.48,
+            "tok_s": 8.36,
+            "output": "1. **激活稀疏性**：MoE架构每次推理仅激活少量专家，大幅减少了实际参与计算的参数量，从而降低了量化误差对整体性能的影响。\n2. **参数冗余低**：未激活的专家参数在推理时不参与计算，使得模型对非关键权重的精度损失容忍度更高，适合极低比特存储。\n3. **压缩效率高**：由于大部分参数处于“休眠”状态，极低比特量化可显著压缩"
+          },
+          {
+            "prompt": "Write a clean Python function `binary_search(arr, target)` returning the index or -1 in O(log n) time.",
+            "tokens": 96,
+            "sec": 11.48,
+            "tok_s": 8.36,
+            "output": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Perform binary search on a sorted array to find the target value.\n    \n    Args:\n        arr: A sorted list of comparable elements.\n        target: The value to search for.\n    \n    Returns:\n        The index of the target in arr if found, otherwise -1.\n    \"\"\"\n    left = 0\n    right = len(arr) - 1\n    \n   "
+          }
+        ]
+      }
+    }
+  }
+}

@@ -14,6 +14,7 @@
 // =============================================================================
 #include "warpbit_compat.h"
 #include <stdint.h>
+#include <stdio.h>
 #include <math.h>
 
 typedef unsigned short u16;
@@ -678,6 +679,8 @@ void launch_warpinf_fused_decode_attn_fp16(
             q_in, k_pack, k_meta, v_pack, v_meta, page_ids, k_local, v_local, o_out,
             h_q, h_kv, k_sel, page_size, l_local, bits_mode, inv_sqrt_d
         );
+    } else {
+        fprintf(stderr, "[WarpInf-F2] ERROR: unsupported head_dim=%d (only 128 or 256 supported)\n", head_dim);
     }
 }
 
