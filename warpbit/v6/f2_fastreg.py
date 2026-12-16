@@ -34,7 +34,10 @@ def _build_hadamard_128(device: torch.device | str = "cpu", dtype=torch.float32)
 
 
 def _f2_chirp_diag_128(seed: int = 2026) -> torch.Tensor:
-    """Deterministic +/-1 unimodular F2-quadratic chirp diagonal on GF(2)^7 (128 dims)."""
+    """Deterministic +/-1 unimodular F2-quadratic semi-bent diagonal on GF(2)^7 (128 dims).
+    Note: Exact bent functions exist only for even n; on n=7 this quadratic form is semi-bent
+    with Walsh spectrum {0, +/-16}, yielding 64 nonzeros/row in R = H_128 @ diag(d) @ H_128.
+    """
     signs = []
     for idx in range(128):
         # Quadratic Bent function over F_2^7: x0*x1 ^ x2*x3 ^ x4*x5 ^ x6
@@ -47,8 +50,8 @@ def _f2_chirp_diag_128(seed: int = 2026) -> torch.Tensor:
 
 
 class F2ChirpRotation:
-    """Exact orthogonal block-128 F2-Chirp pre-rotation: R = H_128 @ diag(D_F2) @ H_128.
-    Exact orthogonality ||R^T R - I|| < 1e-6; outperforms FWHT-128 on W3A16 (+8.50% Zero-Shot mean).
+    """Exact involutory orthogonal block-128 F2-Chirp pre-rotation: R = H_128 @ diag(D_F2) @ H_128.
+    Exact orthogonality ||R^T R - I|| < 1e-6 and R^2 = I (64 nonzeros/row due to semi-bent n=7 spectrum).
     """
 
     def __init__(self, seed: int = 2026, device: torch.device | str = "cuda"):

@@ -4,14 +4,13 @@
 //                   + [12] Fused Bit-Packed Register-Only GEMV Inference Kernel
 //
 // Hardware-Verified Architecture:
-//   - Total runtime cryptographic codebook state = 384 BYTES in GPU __constant__ cache:
+//   - Total runtime keyed codebook state = 384 BYTES in GPU __constant__ cache:
 //       * d_P_ord[64] + d_P_pos[64] = 128 bytes (exact Legal Gray Cycle P on Q_6)
-//       * d_C_PHI[64] (uint32_t)    = 256 bytes (gauge-invariant Wilson curvature state)
-//       * d_digest[3]               =   3 bytes (global 960-plaquette sponge digest)
-//   - 0 bytes of Shared-Memory LUT (vs 32 KB in QTIP) -> 0 bank conflicts!
-//   - 0 plaintext weights EVER materialized in VRAM during GEMV inference!
-//   - Exact 0.00e+00 Zero-Requantization decode across 2^189 enterprise customer keys!
-//   - 1-byte key tamper -> complete orthogonal avalanche (cos ~ 0.00, SQNR ~ -3.0 dB)!
+//       * d_C_PHI[64] (uint32_t)    = 256 bytes (keyed Feistel permutation/mixing state)
+//       * d_digest[3]               =   3 bytes (sponge digest bytes)
+//   - 0 bytes of Shared-Memory LUT (compute-code TCQ family, cf. QTIP 1MAD/3INST; avoids QTIP HYB 32 KB LUT)
+//   - 0 plaintext weights materialized in VRAM during B=1 GEMV inference
+//   - Keyed codebook obfuscation in OSS runtime (mismatched key -> cos ~ 0.00)
 //   - Dual-platform NVIDIA CUDA + AMD ROCm HIP compatible!
 // ==============================================================================
 #include <torch/extension.h>
