@@ -4,6 +4,8 @@ This directory stores raw machine-generated JSON telemetry produced by live hard
 
 | Telemetry File | Platform / ISA | Scope |
 | :--- | :--- | :--- |
+| [verify_blackwell_g4_96g_3models.json](verify_blackwell_g4_96g_3models.json) | NVIDIA RTX PRO 6000 Blackwell 96 GB (`sm_120`, CUDA 13.0) | Single-card `n=5` CUDA-Graph median/IQR, 16,352-token WT2 PPL (`0` NaN), & H4/MoE micro-telemetry for `Qwen3.5-122B` (`105.06 tok/s`, PPL `7.1861`), `Qwen3.8-Flash-Next 185B` (`77.47 tok/s`, PPL `3.9989`), `GLM-5.3-Flash 328B` (`49.51 tok/s`, PPL `9.1973`) |
+| [exp_math_audit_ablation.json](exp_math_audit_ablation.json) | NVIDIA RTX 3060 12 GB (`sm_86`, CUDA 13.0) | 4-experiment math ablation on 10 real BF16 LLM/DiT matrices: `Rand-Sign H_128` vs `F2-Chirp`, per-row vs `g=128` scale, 16-key variance, and unrotated Quest index (`+12.5%` Top-1 recall) |
 | [verify_amd_w7900d_turbo_v5.json](verify_amd_w7900d_turbo_v5.json) | AMD Radeon PRO W7900D 48 GB (`gfx1100`, ROCm 7.2) | Turbo-Max v5 single-card live decode (`125B` `38.61 tok/s`, `185B` `25.64 tok/s`, kernel breakdown) |
 | [verify_amd_w7900d_2models.json](verify_amd_w7900d_2models.json) | AMD Radeon PRO W7900D 48 GB (`gfx1100`, ROCm 7.2) | Official 16,352-token WikiText-2 PPL (`125B` `7.1762`, `185B` `4.0141`) & live E2E outputs |
 | [verify_hygon_dcu_gfx936.json](verify_hygon_dcu_gfx936.json) | Hygon DCU BW 64 GB (`gfx936`, DTK 25.04 / HIP 6.1) | Live kernel parity, `H4-Chirp` bandwidth (`556.2 GB/s`), `WarpInf-F2` 1M NIAH (`5/5`), 125B/185B MoE timing |

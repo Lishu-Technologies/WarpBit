@@ -1,0 +1,201 @@
+{
+  "hardware": "NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 94.97 GiB, PyTorch 2.14.1+cu130, CUDA 13.0, transformers 5.27.1)",
+  "methodology": {
+    "decode_throughput": "n=5 independent CUDA-Graph runs of 95-96 tokens, reporting median, IQR, and all raw runs",
+    "wikitext2_ppl": "Salesforce/wikitext wikitext-2-raw-v1 test split, 16,352 tokens (32 x 511), ctx=512 (non-standard subset; not directly comparable to full 2048-ctx literature)",
+    "effective_bitrates": "v0.6 1024S TCQ: T1.5 nominal 1.50b = 1.75 b/w effective; T2.0 nominal 2.00b = 2.25 b/w effective; H4 dense = 4.125 b/w effective"
+  },
+  "models": {
+    "Qwen3.5-122B-A10B-WarpBit-T1.5": {
+      "tag": "Qwen3.5-122B-A10B-WarpBit-T1.5",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 94.97 GiB, PyTorch 2.14.1+cu130, CUDA 13.0, transformers 5.27.1)",
+      "vram_gib": 26.915,
+      "peak_vram_gib": 29.76,
+      "wt2_ppl_16k_ctx512": 7.1861,
+      "wt2_tokens": 16352,
+      "nan_batches": 0,
+      "micro": {
+        "lm_head_ms": 0.268,
+        "lm_head_gbps": 1466.3,
+        "moe_all_layers_ms": 4.19
+      },
+      "fusions": {
+        "sib_h4": 96,
+        "bf16_lin": 120,
+        "routers": 48,
+        "gdn_b1": 36,
+        "moe_blk": 48,
+        "hc_res": 0,
+        "qsa_idx": 0
+      },
+      "stage1_v5_eager_tok_s": 58.29,
+      "stage2a_v5_lean_tok_s": 64.71,
+      "stage2b_v5_hip_graph": {
+        "cuda_graph_ok": true,
+        "median_tok_s": 105.06,
+        "iqr_tok_s": 0.71,
+        "mean_tok_s": 105.16,
+        "runs_tok_s": [
+          104.7,
+          104.79,
+          105.06,
+          105.5,
+          105.77
+        ],
+        "tokens": 78,
+        "sample": "Orthogonal pre-rotation aligns the weight distribution with the quantization grid, minimizing the geometric distance between real values and their quantized approximations. This alignment reduces quantization-induced noise and preserves the signal-to-noise ratio, which is critical for maintaining accuracy in low-bit regimes. Consequently, it enables more eff"
+      },
+      "samples": [
+        {
+          "prompt": "Explain in 3 concise sentences why orthogonal pre-rotation improves low-bit neural network quantization.",
+          "tokens": 86,
+          "sec": 1.48,
+          "tok_s": 58.27,
+          "output": "Orthogonal pre-rotation aligns the data distribution with the quantization grid, minimizing the distortion caused by rounding errors during low-bit conversion. By decorrelating features and reducing the variance of weights, it ensures that the quantized values better preserve the original signal's statistical properties. This alignment allows the network to "
+        },
+        {
+          "prompt": "用三句简洁的中文解释为什么稀疏混合专家（MoE）大模型特别适合极低比特压缩。",
+          "tokens": 84,
+          "sec": 1.45,
+          "tok_s": 58.0,
+          "output": "1. 稀疏激活机制使得模型在推理时仅调用少量专家，大幅降低了需要被压缩的活跃参数规模。\n2. 未激活的专家参数在静态存储中可被直接量化或丢弃，无需承担推理时的计算开销。\n3. 这种“按需激活”的特性天然契合极低比特压缩策略，能在保持精度的同时显著减少显存占用。\n"
+        },
+        {
+          "prompt": "Write a clean Python function `binary_search(arr, target)` returning the index or -1 in O(log n) time.",
+          "tokens": 96,
+          "sec": 1.64,
+          "tok_s": 58.59,
+          "output": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Perform binary search on a sorted list `arr` to find `target`.\n    Returns the index of `target` if found, otherwise -1.\n    Time complexity: O(log n)\n    \"\"\"\n    left, right = 0, len(arr) - 1\n\n    while left <= right:\n        mid = (left + right) // 2\n        if arr"
+        }
+      ]
+    },
+    "Qwen3.8-Flash-Next-WarpBit-T2.0": {
+      "tag": "Qwen3.8-Flash-Next-WarpBit-T2.0",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 94.97 GiB, PyTorch 2.14.1+cu130, CUDA 13.0, transformers 5.27.1)",
+      "vram_gib": 35.96,
+      "peak_vram_gib": 38.46,
+      "wt2_ppl_16k_ctx512": 3.9989,
+      "wt2_tokens": 16352,
+      "nan_batches": 0,
+      "micro": {
+        "lm_head_ms": 0.226,
+        "lm_head_gbps": 1447.4,
+        "moe_all_layers_ms": 3.41
+      },
+      "fusions": {
+        "sib_h4": 96,
+        "bf16_lin": 422,
+        "routers": 48,
+        "gdn_b1": 36,
+        "moe_blk": 0,
+        "hc_res": 97,
+        "qsa_idx": 12
+      },
+      "stage1_v5_eager_tok_s": 26.27,
+      "stage2a_v5_lean_tok_s": 36.42,
+      "stage2b_v5_hip_graph": {
+        "cuda_graph_ok": true,
+        "median_tok_s": 77.47,
+        "iqr_tok_s": 0.01,
+        "mean_tok_s": 77.38,
+        "runs_tok_s": [
+          77.02,
+          77.47,
+          77.46,
+          77.47,
+          77.48
+        ],
+        "tokens": 71,
+        "sample": "Orthogonal pre-rotation preserves the model's output accuracy while redistributing activation outliers into a more uniform distribution. This smoothing effect reduces the dynamic range of activations, allowing them to be represented with fewer bits without significant precision loss. Consequently, the quantization error is minimized, enabling robust low-bit "
+      },
+      "samples": [
+        {
+          "prompt": "Explain in 3 concise sentences why orthogonal pre-rotation improves low-bit neural network quantization.",
+          "tokens": 74,
+          "sec": 2.83,
+          "tok_s": 26.18,
+          "output": "Orthogonal pre-rotation preserves the model's output accuracy while redistributing activation outliers into a more uniform, Gaussian-like distribution. This smoothing effect significantly reduces the dynamic range required for quantization, thereby minimizing clipping errors and preserving information in low-bit representations. Consequently, the network mai"
+        },
+        {
+          "prompt": "用三句简洁的中文解释为什么稀疏混合专家（MoE）大模型特别适合极低比特压缩。",
+          "tokens": 96,
+          "sec": 3.65,
+          "tok_s": 26.29,
+          "output": "1. **激活稀疏性**：MoE架构每次推理仅激活少量专家，大幅降低了实际参与计算的参数量，从而显著减少了量化过程中的信息损失与误差累积。\n2. **专家独立性**：各专家模块相对独立，允许针对不同专家进行差异化或更激进的极低比特量化，而不会像稠密模型那样因全局权重耦合导致性能剧烈崩塌。\n3. **冗余压缩优势**：未激活的专家权重可被"
+        },
+        {
+          "prompt": "Write a clean Python function `binary_search(arr, target)` returning the index or -1 in O(log n) time.",
+          "tokens": 96,
+          "sec": 3.65,
+          "tok_s": 26.33,
+          "output": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Perform binary search on a sorted array to find the target value.\n    \n    Args:\n        arr: A sorted list of comparable elements.\n        target: The value to search for.\n    \n    Returns:\n        The index of the target in arr if found, otherwise -1.\n    \"\"\"\n    left = 0\n    right = len(arr) - 1\n    \n "
+        }
+      ]
+    },
+    "GLM-5.3-Flash-WarpBit-T1.5": {
+      "tag": "GLM-5.3-Flash-WarpBit-T1.5",
+      "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition (sm_120, 188 SMs, 94.97 GiB, PyTorch 2.14.1+cu130, CUDA 13.0, transformers 5.27.1)",
+      "vram_gib": 67.326,
+      "peak_vram_gib": 68.93,
+      "wt2_ppl_16k_ctx512": 9.1973,
+      "wt2_tokens": 16352,
+      "nan_batches": 0,
+      "fusions": {
+        "moe_layers": 42,
+        "sib_h4": 242,
+        "bf16_lin": 157,
+        "mhc_sinkhorn": 90,
+        "rmsnorm": 113,
+        "rmsnorm_gated": 34,
+        "routers": 42,
+        "indexers": 11,
+        "kda_b1": 34
+      },
+      "micro": {
+        "lm_head_ms": 0.226,
+        "lm_head_gbps": 1444.7,
+        "moe_all_layers_ms": 8.78
+      },
+      "stage1_eager_tok_s": 30.67,
+      "stage2a_lean_tok_s": 35.25,
+      "stage2b_cuda_graph": {
+        "cuda_graph_ok": true,
+        "median_tok_s": 49.51,
+        "iqr_tok_s": 0.35,
+        "mean_tok_s": 49.41,
+        "runs_tok_s": [
+          48.89,
+          49.31,
+          49.51,
+          49.68,
+          49.66
+        ],
+        "tokens": 95,
+        "sample": "The user wants a concise explanation in two sentences about why orthogonal pre-rotation reduces low-bit quantization error. This is a technical question about quantization in neural networks / LLM quantization, specifically the technique of orthogonal rotation (like Hadamard matrices, or the \"QuIP\" / \"rotation\" methods in quantization research).\n\nLet me thin"
+      },
+      "samples": [
+        {
+          "prompt": "Explain in two concise sentences why orthogonal pre-rotation reduces low-bit quantization error.",
+          "tokens": 96,
+          "sec": 3.15,
+          "tok_s": 30.46,
+          "output": "The user wants a concise explanation in two sentences about why orthogonal pre-rotation reduces low-bit quantization error. This is a technical question about quantization in neural networks / LLM quantization, specifically the technique of orthogonal rotation (like Hadamard matrices, or the \"QuIP\" / \"rotation\" methods in quantization research).\n\nLet me thin"
+        },
+        {
+          "prompt": "用中文简要说明为什么 MoE 架构适合极低比特压缩，分两点回答。",
+          "tokens": 96,
+          "sec": 3.15,
+          "tok_s": 30.5,
+          "output": "The user is asking me to explain in Chinese, briefly, why MoE (Mixture of Experts) architecture is suitable for extreme low-bit compression (极低比特压缩, like extreme quantization at very low bits, e.g., 1-2 bit quantization or extreme sparsity + quantization). They want two points.\n\nLet me think about this. MoE architecture — Mixture of Experts — has multiple ex"
+        },
+        {
+          "prompt": "Write a clean Python function for binary search on a sorted list.",
+          "tokens": 96,
+          "sec": 3.09,
+          "tok_s": 31.06,
+          "output": "The user wants a clean Python function for binary search on a sorted list. Let me think about what \"clean\" means here and what the best implementation would be.\n\nBinary search on a sorted list — the classic algorithm. There are a few considerations:\n\n1. **Correctness invariants**: The invariant is that if the target exists in the list, `lo` and `hi` must bra"
+        }
+      ]
+    }
+  }
+}
