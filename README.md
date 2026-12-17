@@ -1,10 +1,10 @@
 <div align="center">
 
-# ⚡ WarpBit v0.6
+# ⚡ WarpBit v0.6 / v0.7
 
-**100% Native Zero-Distillation Register-Level CUDA, AMD ROCm/HIP & Triton Kernels for LLMs (vLLM), 1-Bit MoE + MTP, & Flagship Image/Video DiTs (Diffusers / ComfyUI)**
+**100% Native Zero-Distillation Register-Level CUDA, AMD ROCm/HIP & Triton Kernels for LLMs (vLLM), Multi-GPU `DP × EP` MoE + MTP, & Flagship Image/Video DiTs (Diffusers / ComfyUI)**
 
-*Data-Free v0.6 Checkpoints (No Calibration Set or KL Distillation; Quantizer Closed-Source) · 384-Byte Keyed Gauge Vault · CUDA + AMD ROCm/HIP + Hygon DCU*
+*Data-Free v0.6 / v0.7 Checkpoints (No Calibration Set or KL Distillation; Quantizer Closed-Source) · 384-Byte Keyed Gauge Vault · Open-Source Consumer CUDA / AMD ROCm HIP + Commercial 6-Domestic-Accelerator Cluster Edition*
 
 *Run **Qwen4-35B-A3B (56.8B Total, 256E 1-Bit / 1.5-Bit)** up to **`60.27 tok/s` Native MTP** (`9.90` WT2-16k PPL in `8.84 GiB` T1.5, or `6.92 GiB` 1Bit **co-resident with `920K` Tier-1 GPU / `1M–10M+` Tiered Infinite Context**), **Gemma-4-31B-it (256S Dual-Pipe)** at **`18.15 tok/s`** (`9.63 GiB`), **Qwen3.8-27B (256S Dual-Pipe)** at **`22.42 tok/s`** (`8.13` WT2-16k PPL), **Qwen3.5-9B-H4** up to **`415.67 tok/s`**, **FLUX.2-dev (32.2B)** in **`8.97 GiB`** (`11.35 s/pass`), **MiniMax-H3-Image (33.1B)** in **`9.45 GiB`** (`13.25 s/pass`), **LTX-2.5-22B Audio+Video** in **`6.48 GiB`** (`4.32 s/pass`), and **Wan2.2-I2V-A14B** in **`4.56 GiB/expert`** — all **zero-offload on consumer NVIDIA RTX 30/40/50 & AMD RDNA 3/4 GPUs**.*
 
@@ -16,7 +16,7 @@
 [![Triton](https://img.shields.io/badge/Triton-3.x_Fused_GDN_%26_SageAttn-00A8E8.svg)](#warpbit-dit-full-turbo-video--flagship-image-generation)
 [![vLLM](https://img.shields.io/badge/vLLM-0.30%2B-orange.svg)](#installation--quick-start)
 
-[**v0.6 Architecture**](docs/ARCHITECTURE_V6.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Tiered Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-tiered-infinite-context-all-3-aces) | [**DiT Full-Turbo**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (28 Checkpoints)**](#pre-quantized-v06--v07-checkpoints-24-consumer--4-hbm-single-card-flagships) | [**7-Target GPU Matrix**](results/v0.6/README.md) | [**Raw Telemetry JSONs**](results/v0.7/README.md) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
+[**v0.6 Architecture**](docs/ARCHITECTURE_V6.md) | [**Multi-GPU `DP × EP` (v0.7)**](docs/MULTI_GPU_EP.md) | [**Three Hardware-Matched Aces**](#the-three-aces--verified-rtx-3060-12-gb-scoreboard) | [**WarpInf-F2 Tiered Context (1M–10M+)**](#warpinf-f2--hardware-adaptive-384b-vault-tiered-infinite-context-all-3-aces) | [**DiT Full-Turbo**](#warpbit-dit-full-turbo-video--flagship-image-generation) | [**Pre-Quantized Models (29 Checkpoints)**](#pre-quantized-v06--v07-checkpoints-24-consumer--5-hbm--cluster-flagships) | [**7-Platform Verification**](#multi-gpu-dp--ep-open-source-consumer-cudahip--7-platform-cross-architecture-verification) | [**Raw Telemetry JSONs**](results/v0.7/README.md) | [**Commercial Licensing**](COMMERCIAL_LICENSE.md)
 
 <br>
 
@@ -171,7 +171,7 @@ with warpbit_sage_sdpa_context(enabled=True):  # Pure-Triton INT8-QK + FP16acc-P
 
 ---
 
-## Pre-Quantized v0.6 / v0.7 Checkpoints (24 Consumer + 4 HBM Single-Card Flagships)
+## Pre-Quantized v0.6 / v0.7 Checkpoints (24 Consumer + 5 HBM & Cluster Flagships)
 
 ### A. Consumer-GPU Checkpoints (24 Models · 8–24 GB VRAM)
 
@@ -204,14 +204,15 @@ All 24 consumer checkpoints are **100% Data-Free, Zero-Distillation WarpBit v0.6
 | **`LTX-2.5-22B-WarpBit-H4`** | `4.125b` H4-Chirp A+V | `9.77 GiB` | **RTX 4090 `0.91 s/pass`** (`10.40G` peak, Vid `0.9965` / Aud `0.99994`) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-H4) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-H4) |
 | **`LTX-2.5-22B-WarpBit-T2.5`** | `v6 F2-X10` (8G Ready) | **`6.48 GiB`** | **`4.32 s/pass`** (`7.16G` peak, **`5.53×` shrink**, 8 GB ready!) | [HF](https://huggingface.co/Jugan1996/LTX-2.5-22B-WarpBit-T2.5) | [MS](https://modelscope.cn/models/jugan96/LTX-2.5-22B-WarpBit-T2.5) |
 
-### B. Data-Center HBM Single-Card Sweet-Spot Flagships (4 Models · 125B–328B MoE)
+### B. Data-Center HBM Single-Card & Multi-GPU Cluster Flagships (5 Models · 125B–763B MoE)
 
 | Model | Track / Format | GPU HBM Weights | Verified Live Silicon Telemetry ([v0.6 JSON](results/v0.6/verify_blackwell_g4_96g_3models.json) · [v0.7 JSON](results/v0.7/verify_blackwell_g4_glm53_v7_t20.json)) | Downloads |
 | :--- | :---: | :---: | :--- | :---: |
 | **`Qwen3.5-122B-A10B-WarpBit-T1.5`** *(125B, 256E)* | v0.6 `1.50b` (`1.75 b/w` eff.) + `H4` | **`26.92 GiB`** *(from `233G`, `8.7×`)* | **RTX PRO 6000 Blackwell 96G (`sm_120`)**: **`105.06 tok/s`** 48L CUDA Graph (`n=5` median, `IQR=0.71`), **WT2 PPL `7.1861`** (`16,352` tok, `ctx=512`, `0` NaN), `1,466.3 GB/s` H4 LM-Head, 48L MoE `4.19 ms/tok` · **AMD W7900D 48G**: `38.61 tok/s` (`PPL 7.1762`), **DCU 64G**: `24.83 ms/tok`, **A100-40G**: `11.79 ms/tok` | [HF](https://huggingface.co/Jugan1996/Qwen3.5-122B-A10B-WarpBit-T1.5) · [MS](https://modelscope.cn/models/jugan96/Qwen3.5-122B-A10B-WarpBit-T1.5) |
 | **`Qwen3.8-Flash-Next-WarpBit-T2.0`** *(185B, 512E)* | v0.6 `2.00b` (`2.25 b/w` eff.) + CPU-PLE | **`35.96 GiB`** *(+ `26.82G` C++ `mmap` PLE)* | **RTX PRO 6000 Blackwell 96G (`sm_120`)**: **`77.47 tok/s`** 46L-Tail CUDA Graph + C++ PLE (`n=5` median, `IQR=0.01`), **WT2 PPL `3.9989`** (`16,352` tok, `ctx=512`, `0` NaN), `1,447.4 GB/s` H4 LM-Head, 48L MoE `3.41 ms/tok` · **AMD W7900D 48G**: `25.64 tok/s` (`PPL 4.0141`), **DCU 64G**: `14.31 ms/tok` | [HF](https://huggingface.co/Jugan1996/Qwen3.8-Flash-Next-WarpBit-T2.0) · [MS](https://modelscope.cn/models/jugan96/Qwen3.8-Flash-Next-WarpBit-T2.0) |
 | **`GLM-5.3-Flash-WarpBit-T1.5`** *(328B, 288E)* | v0.6 `1.50b` (`1.75 b/w` eff.) + `H4` | **`67.33 GiB`** *(from `306G` FP8 / `611G` BF16)* | **RTX PRO 6000 Blackwell 96G (`sm_120`, Single Card!)**: **`49.51 tok/s`** 45L CUDA Graph (`n=5` median, `IQR=0.35`, Triton mHC Sinkhorn-20 + KDA + 288E TopK), **WT2 PPL `9.1973`** (`16,352` tok, `ctx=512`, `0` NaN), `1,444.7 GB/s` H4 LM-Head, 42L 288E MoE `8.78 ms/tok`, Peak `68.93 GiB` (zero-meta audit passed) | [HF](https://huggingface.co/Jugan1996/GLM-5.3-Flash-WarpBit-T1.5) · [MS](https://modelscope.cn/models/jugan96/GLM-5.3-Flash-WarpBit-T1.5) |
-| **`GLM-5.3-Flash-WarpBit-v0.7-T2.0`** *(328B, 288E, ★ v0.7 Flagship)* | **v0.7 `2.00b` (`~2.006 b/w` eff.)** `Rand-Sign H_128` + `zero-s0` + `per-row sc` + `H4` | **`76.37 GiB`** *(Peak `80.57 GiB` on 96G!)* | **RTX PRO 6000 Blackwell 96G (`sm_120`, Single Card!)**: **`46.76 tok/s`** 45L CUDA Graph (`n=5` median, `IQR=0.22`, runs `[46.69, 46.74, 46.76, 46.96, 47.75]`), **WT2 PPL `5.4342`** (**`-40.9%` vs v0.6 T1.5 `9.1973`!**, `16,352` tok, `ctx=512`, `0` NaN), `1,446.0 GB/s` H4 LM-Head, 42L 288E MoE `8.96 ms/tok`, `11.09 dB` Expert SQNR (zero-meta audit passed) | [HF](https://huggingface.co/Jugan1996/GLM-5.3-Flash-WarpBit-v0.7-T2.0) |
+| **`GLM-5.3-Flash-WarpBit-v0.7-T2.0`** *(328B, 288E, ★ v0.7 Flagship)* | **v0.7 `2.00b` (`~2.006 b/w` eff.)** `Rand-Sign H_128` + `zero-s0` + `per-row sc` + `H4` | **`76.37 GiB`** *(Peak `80.57 GiB` on 96G!)* | **RTX PRO 6000 Blackwell 96G (Single Card)**: **`46.76 tok/s`** 45L CUDA Graph (`n=5` median, `IQR=0.22`), **WT2 PPL `5.4342`** (**`-40.9%` vs v0.6 T1.5**), `1,446.0 GB/s` H4 LM-Head · **8× Hygon DCU BW 64G (`DP4×EP2`, 4×328B = `1.312T`!)**: `17.87 tok/s` (`B=1`/replica), **`228.00 tok/s`** (`128u`), **`247.21 tok/s`** (`256u`, Peak `52.85 GiB/DCU`) | [HF](https://huggingface.co/Jugan1996/GLM-5.3-Flash-WarpBit-v0.7-T2.0) · [MS](https://modelscope.cn/models/jugan96/GLM-5.3-Flash-WarpBit-v0.7-T2.0) |
+| **`DeepSeek-V4.1-Flash-1214-WarpBit-v0.7-T2.0`** *(763B, 384E + 204B Engram, ★ v0.7 Flagship)* | **v0.7 `2.00b` (`~2.003 b/w` eff.)** `Rand-Sign H_128` + `zero-s0` + `H4` + Zero-VRAM CPU-Engram | **`134.80 GiB`** *(+ `97.28 GiB` CPU `mmap`, `0 GiB` GPU Engram)* | **8× Hygon DCU BW 64G (`EP=8`, `21.84 GiB/DCU`)**: **WT2 PPL `4.5309`** (`16,352` tok, `ctx=512`, `0` NaN), `16.89 tok/s` GPU / `15.72` E2E (`B=1`), **`114.29 tok/s`** (`B=32`, `+76.6%`), **`160.82 tok/s`** GPU / `157.87` E2E (`B=128`) · **`DP2×EP4` (2×763B = `1.526T` on 1 Node!, `36.94 GiB/DCU`)**: `15.57 tok/s` (`B=1`/replica), **`212.73 tok/s`** GPU / **`210.30 tok/s`** E2E (`128u`, `26.7 GiB` free/DCU) | [HF](https://huggingface.co/Jugan1996/DeepSeek-V4.1-Flash-1214-WarpBit-v0.7-T2.0) · [MS](https://modelscope.cn/models/jugan96/DeepSeek-V4.1-Flash-1214-WarpBit-v0.7-T2.0) |
 
 ---
 
@@ -229,7 +230,44 @@ WarpBit v0.6 ships a **universal single-source CUDA + AMD ROCm/HIP kernel layer*
 | **Hygon DCU (BW, Wave64)** | `gfx936` | **Hygon DCU BW 64 GB** *(DTK 25.04 / HIP 6.1)* | **125B `24.83 ms/tok`** & **185B `14.31 ms/tok`** (`cos 1.0000`) | **`5/5`** · **`0.257 ms`** scan · `3.40 ms` NVMe | ✅ `4/4` HIP `.so` + `F2-FastReg` (`1.5b`/`2.0b`) · **`556.2 GB/s`** H4-Chirp |
 | **Ampere DC (`A100`) / Hopper (`H100` compile-ready)** | `sm_80` *(live)* / `sm_90` | **NVIDIA A100-SXM4-40GB** *(CUDA 13.0)* | **125B `11.79 ms/tok`** (`27.78 GiB`, `0` NaN) | Universal `100 KB` SMEM | ✅ `6/6` `.so` clean native build & 125B live verified ([probe](results/v0.6/hbm_sweetspot_probe_results.json)) |
 
-> Raw verification JSONs for the architectures and checkpoints above are committed in [`results/v0.6/`](results/v0.6/README.md).
+> Raw verification JSONs for the architectures and checkpoints above are committed in [`results/v0.6/`](results/v0.6/README.md) and [`results/v0.7/`](results/v0.7/README.md).
+
+---
+
+## Multi-GPU `DP × EP` (Open-Source Consumer CUDA/HIP) & 7-Platform Cross-Architecture Verification
+
+WarpBit v0.7 cleanly separates **reproducible open-source consumer/workstation multi-GPU kernels & scheduling** (`AGPL-3.0`) from **proprietary domestic-accelerator commercial backends** ([`docs/MULTI_GPU_EP.md`](docs/MULTI_GPU_EP.md)):
+
+- **Open-Source Consumer CUDA / AMD ROCm HIP Multi-GPU Module (Included in This Repo)**:
+  - [`csrc/warpbit_universal_ep.cu`](csrc/warpbit_universal_ep.cu) (built into `libwarpbit_ep.so` via [`csrc/build.sh`](csrc/build.sh) & [`csrc/build_hip.sh`](csrc/build_hip.sh)): pre-rotated `x_rot_f16` (`Rand-Sign H_128`), zero warp/wave tail-waste lane allocation (`L_GU=8`, `L_DN=8` or `2` for `ng_i=18`), static-grid CUDA/HIP-Graph-safe expert token grouping with `T_TILE=4/8` weight reuse, and single-kernel fused `mHC` post-mix.
+  - [`warpbit/v7_ep.py`](warpbit/v7_ep.py) + [`tests/unit/test_v7_ep_scheduler.py`](tests/unit/test_v7_ep_scheduler.py): generic `EPTopology` (`EP=1/2/4/8`, `DP2×EP4`, `DP4×EP2`), graph-safe `WarpBitEPMoELayer`, and `10/10` unit tests (`pytest tests/unit/test_v7_ep_scheduler.py`, `EP=2/4` vs `EP=1` cosine `> 0.999999`).
+
+### A. Single-Node 8× Hygon DCU BW (`gfx936`, 64 GB/card) Trillion-Parameter Cluster Telemetry *(Commercial Edition)*
+
+| Deployment Topology (One 8× DCU Node) | Active Params on 1 Node | Weight / Peak VRAM per DCU | `B=1` / Replica (`n=5` median, IQR) | High-Concurrency Peak (`n=3` median) | Accuracy / Parity Gate |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`DeepSeek-V4.1` 763B (`EP=8`)** | `763B` *(+ `97.3G` CPU Engram)* | `21.84` / `22.18 GiB` | **`16.89`** GPU / `15.72` E2E (`IQR 0.06`) | `B=32`: **`114.29`** (`+76.6%`) · `B=128`: **`160.82`** GPU / `157.87` E2E | **WT2 PPL `4.5309`** (`0` NaN) · `v4 cos=1.000000` |
+| **`2× DeepSeek-V4.1` (`DP2×EP4`)** | **`1.526 Trillion`** *(2 replicas)* | `36.94` / `37.26 GiB` *(`26.7G` free!)* | **`15.57`** GPU / `15.19` E2E (`IQR 0.01`) | `128u (64×2)`: **`212.73`** GPU / **`210.30`** E2E (`3.29×` vs old `EP=8`) | `graph_vs_eager cos=0.999975` · `3/3` coherent |
+| **`4× GLM-5.3-Flash` (`DP4×EP2`)** | **`1.312 Trillion`** *(4 replicas)* | `40.90` / `52.85 GiB` | **`17.87`** (`IQR 0.04`) · `4u`: `72.08` (`18.02/u`) | `128u`: **`228.00`** (`+73.9%`) · `256u`: **`247.21 tok/s`** | **WT2 PPL `5.4342`** · `3/3` coherent (95 tok) |
+| **Dual-Flagship Co-Serve (`EP4 + EP4`)** | **`1.091 Trillion`** *(763B + 328B)* | `36.97G` (DS) / `23.13G` (GLM) | DS `13.83` + GLM `16.62 tok/s` simultaneously | Simultaneous independent serving on ONE 8-card node | `mhc/sparse_attn cos ≥ 0.9999999` |
+
+### B. 6 Domestic Accelerators + NVIDIA RTX 5090 Cross-Architecture Native Verification *(Commercial Backends + CUDA Reference)*
+
+| Accelerator Platform | Native Backend *(No CUDA Translation)* | Native Kernel / `H4` vs FP16 | Multi-Card `EP` Scaling & 8 KB Collective | E2E Model VRAM & Cross-Chip `WT2 PPL` | `WarpInf-F2` 1M Scan |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Hygon DCU BW** *(8×64 GB)* | Native HIP (`gfx936`) | `v4` 2.3 KB LDS auto-tuner (`+76.6%` B=32) | 8-card `EP8 / DP2×EP4 / DP4×EP2` | 763B `4.5309` · 328B `5.4342` (Full Models) | `0.257 ms` (`5/5`) |
+| **Huawei Ascend 910B2** *(4×64 GB)* | Native Ascend C + ACL Graph | `cos=1.0000` native decode | 4-card HCCL `0.299 → 0.0376 ms` (**`7.9×`**) | Qwen3.5-4B `7.93 → 2.96 GiB` (`7.53 tok/s`) | **`0.0725 ms`** (SIMD v2) |
+| **MetaX C550** *(2×64 GB)* | Native MACA | Matches FP16 (`37.08` vs `37.43 tok/s`) | `EP=2 B=32 = 1.995×` · MCCL `20.1 µs` | Qwen3-8B `15.26 → 5.72 GiB` · **PPL `12.9649`** | `0.327 ms` |
+| **Iluvatar BI-V150** *(2×32 GB)* | Native CoreX | **`2.44×` faster than FP16** (`0.108` vs `0.263 ms`) | `EP=2 = 1.995×` · IXCL **`13.4 µs`** | Qwen3-1.7B `3.79 → 1.84 GiB` (`45.22 tok/s`) | `0.317 ms` |
+| **Moore Threads MTT S4000** *(2×48 GB)* | Native MUSA | **`1.23×` faster than FP16** | `EP=2 B=32 = 2.011×` | Qwen3-8B `15.26 → 5.66 GiB` · **PPL `12.9650`** | `0.488 ms` |
+| **Enflame S60** *(2×48 GB)* | Native Triton-GCU *(pure Triton)* | Zero-C++ pure Triton pipeline | `EP=2 B=1 = 1.996×` | Qwen3-8B `15.26 → 5.66 GiB` · **PPL `12.9665`** | Native Triton |
+| **NVIDIA RTX 5090** *(2×32 GB, Control)* | Native CUDA 12.8 (`sm_120`) | **`2.78×` faster than FP16** | `EP=2 = 1.952×` · PCIe 5.0 `32.6 µs` | Qwen3-8B `15.26 → 5.66 GiB` · **PPL `12.9635`** (`62.69 tok/s`) | **`0.044 ms`** |
+
+> **Honest Engineering Boundaries & Scope Disclosures**:
+> 1. **Cluster vs. 2-Card/4-Card Verification Scope**: Full-parameter 763B (`DeepSeek-V4.1-Flash`) & 328B (`GLM-5.3-Flash`) multi-replica runs were executed on the 8×64 GB Hygon DCU BW cluster (`512 GiB` total HBM). On the remaining 5 domestic platforms and RTX 5090 (2× or 4× nodes), verification covers native H4/TCQ kernels (`cos = 1.000000`), 288-expert MoE `EP` scaling, collective micro-latency, `WarpInf-F2` 1M scan, and full E2E Qwen3-8B/4B/1.7B inference — **zero linear extrapolation** is claimed for unmeasured larger nodes.
+> 2. **Cross-Architecture Numerical Alignment**: Identical `WarpBit-H4` weights of `Qwen3-8B` across 4 distinct silicon architectures (MetaX MACA, Moore Threads MUSA, Enflame Triton-GCU, NVIDIA RTX 5090 CUDA) yield `WT2 PPL = 12.9635 – 12.9665` (max delta `< 0.003`; FP16 baseline `11.715–11.716`).
+> 3. **Platform-Specific Notes**: Enflame S60 ran pure Triton-GCU (no C++ host compiler in container image); RTX 5090 2-card collective used PCIe 5.0 P2P (`32.6 µs`) because container NCCL 2.25.1 had an `sm_120` ABI mismatch against host CUDA 13.3 UMD; `DeepSeek-V4.1` checkpoint `layers.29.ffn.experts.w3.f2_sc_row` (`1.77 MB / 232.09 GiB`) uses deterministic per-expert median row-scale fallback documented in the JSON audit trail.
+> 4. **Open-Source vs. Commercial Boundary**: Consumer CUDA/HIP single- and multi-GPU kernels (`csrc/warpbit_universal_ep.cu`, `warpbit/v7_ep.py`) are open-source under `AGPL-3.0`. Domestic native backends (Hygon v4 LDS vault, Ascend C, MACA, CoreX, MUSA, Triton-GCU) and trillion-parameter cluster serving pipelines are licensed separately under [`COMMERCIAL_LICENSE.md`](COMMERCIAL_LICENSE.md).
 
 ---
 
@@ -259,7 +297,7 @@ warpbit serve /path/to/Qwen3.8-27B-WarpBit-v6 --host 0.0.0.0 --port 8000 --max-m
 
 - **🔒 WarpBit Vault (Closed-Source Commercial SDK)**: Enterprise key management, hardened weight & scale protection, and anti-collusion forensic watermarking. *(Note: the open-source `VaultKey.from_passphrase` implementation in `warpbit/v6/f2_fastreg.py` provides deterministic keyed codebook obfuscation for checkpoint binding, not standalone cryptographic DRM.)*
 - **⚡ WarpVec 2.0 Sister Project ([`Lishu-Technologies/WarpVec`](https://github.com/Lishu-Technologies/WarpVec))**: Zero-training, zero-codebook, 0-LUT `__popc` & 384B-Vault vector compression (`64 B/vec`).
-- **🏭 Turnkey Compression & Multi-Platform Kernel Engineering**: Private v0.6 native quantizer factory (`H4` / `256S Dual-Pipe` / `1024S 1-2 Bit` / `Polyglot`) and custom kernel porting for **NVIDIA (RTX 4090 / L40S / A100 / H100 / Blackwell), AMD ROCm, Hygon DCU, and Huawei Ascend**.
+- **🏭 Turnkey Compression & Multi-Platform Kernel Engineering**: Private v0.6 / v0.7 native quantizer factory (`H4` / `256S Dual-Pipe` / `1024S 1–2 Bit` / `Polyglot`) and commercial native low-bit kernels + trillion-parameter cluster serving (`DP×EP`, zero-VRAM CPU Engram) for **NVIDIA (RTX 4090 / L40S / A100 / H100 / Blackwell), AMD ROCm, Hygon DCU, Huawei Ascend, MetaX, Iluvatar, Moore Threads, and Enflame**.
 
 For AGPL-free commercial licensing, WarpBit Vault PoC trial keys, or enterprise model compression:
 - **Email**: [founder@lishudijun.com](mailto:founder@lishudijun.com)

@@ -52,5 +52,8 @@ echo "  Compiling warpinf_f2_kv.cu -> libwarpbit_infkv.so"
 echo "  Compiling zc_embed.cu -> libwarpbit_zc.so"
 "${HIPCC}" ${FLAGS} "${SCRIPT_DIR}/zc_embed.cu" -o "${OUT_DIR}/libwarpbit_zc.so"
 
+echo "  Compiling warpbit_universal_ep.cu -> libwarpbit_ep.so"
+"${HIPCC}" -std=c++17 ${FLAGS} "${SCRIPT_DIR}/warpbit_universal_ep.cu" -o "${OUT_DIR}/libwarpbit_ep.so"
+
 ls -lh "${OUT_DIR}"/libwarpbit_*.so
 echo "[WarpBit HIP build] SUCCESS (${ARCH})"

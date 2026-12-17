@@ -62,9 +62,13 @@ echo "  (5/6) Compiling f2_256s_dualpipe.cu -> libwarpbit_256s.so"
 "$NVCC_BIN" -O3 "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/f2_256s_dualpipe.cu" -o "$OUT_DIR/libwarpbit_256s.so"
 
-echo "  (6/6) Compiling warpinf_f2_kv.cu -> libwarpbit_infkv.so"
+echo "  (6/7) Compiling warpinf_f2_kv.cu -> libwarpbit_infkv.so"
 "$NVCC_BIN" -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/warpinf_f2_kv.cu" -o "$OUT_DIR/libwarpbit_infkv.so"
+
+echo "  (7/7) Compiling warpbit_universal_ep.cu -> libwarpbit_ep.so"
+"$NVCC_BIN" -std=c++17 -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
+  "$SCRIPT_DIR/warpbit_universal_ep.cu" -o "$OUT_DIR/libwarpbit_ep.so"
 
 ls -lh "$OUT_DIR"/libwarpbit_*.so
 echo "[WarpBit build] SUCCESS"
