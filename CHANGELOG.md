@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to WarpBit are documented in this file.
+
+## [0.7.0] - 2026-12-17
+
+### Added
+- **Portable Multi-GPU `DP x EP` Kernel & Scheduler** (`csrc/warpbit_universal_ep.cu` -> `libwarpbit_ep.so`, `warpbit/v7_ep.py`, `tests/unit/test_v7_ep_scheduler.py`, `docs/MULTI_GPU_EP.md`):
+  - Single-pass `Rand-Sign H_128` pre-rotation (`launch_wb_randh128_u16_to_f16`).
+  - Zero warp/wave tail-waste lane allocation (`L_GU=8`, `L_DN=8` or `2` for `ng_i=18`).
+  - Static-grid CUDA/HIP-Graph-safe expert token grouping with `T_TILE=4/8` weight reuse and fused `mHC` post-mix.
+  - Pure-CPU/GPU unit test suite (`10/10` passing) verifying exact `EP=2/4` vs `EP=1` sharding equivalence (`cos > 0.999999`).
+- **WarpBit v0.7 Ultra-Lean 2.0-Bit Checkpoints**:
+  - `GLM-5.3-Flash-WarpBit-v0.7-T2.0` (328B -> 76.37 GiB loaded, single 96 GB GPU 46.76 tok/s, WT2 PPL 5.4342 — `-40.9%` vs v0.6 T1.5).
+  - `DeepSeek-V4.1-Flash-1214-WarpBit-v0.7-T2.0` (763B -> 134.80 GiB GPU + 97.28 GiB zero-VRAM CPU-Engram, WT2 PPL 4.5309).
+- **Documentation, Reproducible Figures & Community Files**:
+  - Reproducible JSON-driven figure script (`docs/assets/make_figures.py`) generating dark/light `hero_v07_*.png` and `social_preview_v07.png`.
+  - Modular docs (`docs/MODEL_ZOO.md`, `docs/HARDWARE.md`, `README_zh.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue templates).
+- **Cross-Platform Commercial Verification Telemetry**:
+  - Single-node 8x Hygon DCU BW trillion-parameter runs (`DP2xEP4` 1.526T at 212.73 tok/s, `DP4xEP2` 1.312T at 247.21 tok/s, `1.091T` co-serve) and 6 domestic accelerators + RTX 5090 native verification (`Qwen3-8B` cross-chip PPL delta `< 0.003`).
+
+### Fixed
+- Pinned `ruff==0.6.9` in `.github/workflows/ci.yml` and added explicit `[tool.ruff.lint] select` in `pyproject.toml` so CI passes cleanly across Python 3.10 and 3.12.
+- Replaced legacy v0.2 hero graphic (`docs/assets/warpbit_benchmark_en.png`) with data-driven v0.7 telemetry figures.
+- Harmonized effective bitrate notation, Quest-style routing terminology, bounded Tier-1 VRAM phrasing, and MTP greedy-equivalence wording across README and docs.
+
+## [0.6.0] - 2026-12-16
+- Initial v0.6 open-core release: Three Hardware-Matched Aces (`H4`, `256S Dual-Pipe`, `1024S F2-FastReg-v3`), `WarpInf-F2` tiered KV cache, `WarpBit-DiT` Full-Turbo + pure-Triton `WarpBit-SageAttention`, AMD ROCm/HIP compatibility layer (`csrc/warpbit_compat.h`), and 28 pre-quantized checkpoints.

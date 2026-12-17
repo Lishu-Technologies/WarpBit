@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpbit"
-version = "0.6.0"
-description = "WarpBit v0.6: Ultra-low-bit CUDA, AMD ROCm/HIP & Triton inference kernels (H4, 256S Dual-Pipe, 1024S F2-FastReg-v3, WarpInf-F2) for LLMs, MoEs, and Image/Video DiTs."
+version = "0.7.0"
+description = "WarpBit v0.7: Data-free 1.25–4.125-bit CUDA, AMD ROCm/HIP & Triton inference kernels for LLMs, Multi-GPU DPxEP MoEs, and Video/Image DiTs."
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
 authors = [
   { name = "Li, Shu (Lishu Technologies / WarpBit Team)", email = "contact@lishudijun.com" },
 ]
-keywords = ["llm", "dit", "video-generation", "wan2.2", "comfyui", "diffusers", "quantization", "cuda", "rocm", "vllm", "trellis", "hadamard", "4bit", "2.5bit"]
+keywords = ["llm", "dit", "video-generation", "wan2.2", "comfyui", "diffusers", "quantization", "cuda", "rocm", "hip", "moe", "vllm", "trellis", "hadamard", "kv-cache", "long-context", "4bit", "2bit"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -54,3 +54,6 @@ markers = [
 [tool.ruff]
 line-length = 120
 target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]

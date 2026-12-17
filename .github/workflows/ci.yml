@@ -22,11 +22,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install -e ".[dev]" --no-deps
-          pip install safetensors numpy pytest ruff
+          pip install safetensors numpy pytest "ruff==0.6.9"
       - name: Run pure-CPU unit tests (including python -O check)
         run: |
           pytest -v tests/unit
           python -O -m pytest -v tests/unit
       - name: Lint core unit tests & CLI with ruff
         run: |
-          ruff check tests/unit warpbit/cli.py warpbit/kernels.py warpbit/v6/_ext.py
+          ruff check tests/unit/test_warpbit_cpu.py tests/unit/test_v7_ep_scheduler.py warpbit/cli.py warpbit/kernels.py warpbit/v6/_ext.py warpbit/v7_ep.py

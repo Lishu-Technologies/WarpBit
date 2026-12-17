@@ -1,9 +1,9 @@
 cff-version: 1.2.0
-title: "WarpBit v0.6: Hardware-Native Sub-Bit AI Inference Engine & WarpInf-F2 Infinite Context"
-message: "If you use WarpBit, WarpInf-F2, or any WarpBit pre-compressed checkpoints in your research or engineering, please cite this software."
+title: "WarpBit v0.7: Data-Free Ultra-Low-Bit CUDA & ROCm/HIP Inference System for LLMs, Multi-GPU MoEs & Video DiTs"
+message: "If you use WarpBit, WarpInf-F2, or any WarpBit pre-quantized checkpoints in your research or engineering, please cite this software."
 type: software
-version: "0.6.0"
-date-released: "2026-12-16"
+version: "0.7.0"
+date-released: "2026-12-17"
 license: "AGPL-3.0-or-later"
 repository-code: "https://github.com/Lishu-Technologies/WarpBit"
 url: "https://github.lishudijun.com/"
@@ -11,20 +11,20 @@ authors:
   - family-names: "Li"
     given-names: "Shu"
     affiliation: "Lishu Technologies"
-    email: "contact@lishudijun.com"
+    email: "founder@lishudijun.com"
 keywords:
-  - "sub-bit quantization"
+  - "ultra-low-bit quantization"
+  - "trellis coded quantization"
   - "LLM inference"
   - "CUDA kernels"
-  - "infinite context"
-  - "KV cache compression"
+  - "ROCm HIP"
   - "Mixture of Experts"
+  - "expert parallelism"
+  - "KV cache compression"
   - "Diffusion Transformers"
 abstract: >-
-  WarpBit v0.6 is an open-core CUDA/Triton sub-bit inference engine designed for running
-  30B-56B+ LLMs, MoE, Omni-Audio, and 13B-20B Image/Video Diffusion Transformers natively
-  on single 12 GB consumer GPUs with zero offload. It provides three hardware-matched
-  inference tiers (H4 Parallel, 256S Dual-Pipeline, 1024S Ultra-Low-Bit) together with
-  WarpInf-F2, a hardware-adaptive 1M-10M+ infinite KV-cache engine powered by involutory
-  F2-Chirp transforms, exact Max-Lloyd quantization, 384-byte Vault keystream binding,
-  and Cauchy-Envelope page routing across GPU VRAM, pinned RAM, and NVMe storage.
+  WarpBit v0.7 is an open-core CUDA, AMD ROCm/HIP, and Triton register-level inference system
+  for data-free 1.25-4.125 b/w LLMs, multi-GPU DPxEP MoEs, and image/video Diffusion Transformers.
+  It combines single-pass Rand-Sign H_128 orthogonal rotation, zero-s0 per-row-scale 1024-state
+  TCQ (~2.006 b/w effective), H4-Chirp Tensor Core kernels (4.125 b/w), bounded-Tier-1 WarpInf-F2
+  tiered KV caching with Quest-style page routing, and portable consumer multi-GPU EP scheduling.

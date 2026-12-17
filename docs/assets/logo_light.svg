@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 88" width="420" height="88" role="img" aria-label="WarpBit">
+  <defs>
+    <linearGradient id="wbAccentLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="60%" stop-color="#0891B2"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="14" width="60" height="60" rx="14" fill="#F8FAFC" stroke="url(#wbAccentLight)" stroke-width="2.5"/>
+  <path d="M21 29 L29 59 L36 39 L43 59 L51 29" fill="none" stroke="url(#wbAccentLight)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="36" cy="24" r="2.8" fill="#0284C7"/>
+  <text x="82" y="57" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="44" font-weight="800" letter-spacing="-1" fill="#0F172A">Warp<tspan fill="#0891B2">Bit</tspan></text>
+  <rect x="278" y="25" width="76" height="28" rx="14" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="316" y="44" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="700" fill="#B45309">v0.7.0</text>
+</svg>

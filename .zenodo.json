@@ -1,7 +1,8 @@
 {
-  "title": "WarpBit v0.6: Hardware-Native Sub-Bit AI Inference Engine & WarpInf-F2 Infinite Context",
-  "description": "Open-core CUDA/Triton sub-bit inference engine for LLMs, MoE, Omni-Audio, and Image/Video DiTs on single 12 GB consumer GPUs (H4 Parallel, 256S Dual-Pipeline, 1024S Ultra-Low-Bit) with WarpInf-F2 hardware-adaptive 1M-10M+ infinite context.",
+  "title": "WarpBit v0.7: Data-Free Ultra-Low-Bit CUDA & ROCm/HIP Inference System for LLMs, Multi-GPU MoEs & Video DiTs",
+  "description": "Open-core CUDA, AMD ROCm/HIP, and Triton register-level inference system for data-free 1.25-4.125 b/w LLMs, multi-GPU DPxEP MoEs, and image/video Diffusion Transformers, featuring single-pass Rand-Sign H_128 rotation, zero-s0 per-row-scale TCQ, bounded-Tier-1 WarpInf-F2 tiered KV caching, and portable consumer multi-GPU EP kernels.",
   "upload_type": "software",
+  "version": "0.7.0",
   "license": "agpl-3.0-or-later",
   "creators": [
     {
@@ -10,13 +11,15 @@
     }
   ],
   "keywords": [
-    "sub-bit inference",
+    "ultra-low-bit inference",
+    "trellis coded quantization",
     "CUDA",
+    "ROCm",
+    "HIP",
     "Triton",
     "LLM",
     "MoE",
     "Diffusion Transformer",
-    "infinite context",
     "KV cache compression"
   ],
   "related_identifiers": [

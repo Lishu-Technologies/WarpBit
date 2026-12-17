@@ -56,11 +56,11 @@ def test_ep_topology_invalid_raises():
 def test_reference_ep_sharding_exact_equivalence(ep_size):
     """Summing partial outputs across EP shards must equal the EP=1 result bit-for-bit."""
     torch.manual_seed(2026)
-    T, H, I, E, K = 12, 64, 32, 16, 4
+    T, H, inter, E, K = 12, 64, 32, 16, 4
     x = torch.randn((T, H), dtype=torch.float32)
-    gate = torch.randn((E, I, H), dtype=torch.float32) * 0.1
-    up = torch.randn((E, I, H), dtype=torch.float32) * 0.1
-    down = torch.randn((E, H, I), dtype=torch.float32) * 0.1
+    gate = torch.randn((E, inter, H), dtype=torch.float32) * 0.1
+    up = torch.randn((E, inter, H), dtype=torch.float32) * 0.1
+    down = torch.randn((E, H, inter), dtype=torch.float32) * 0.1
     topk_ids = torch.randint(0, E, (T, K), dtype=torch.int64)
     topk_w = torch.softmax(torch.randn((T, K)), dim=-1)
 
