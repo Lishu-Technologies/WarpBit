@@ -4,9 +4,12 @@ This guide covers the developer-facing integration layer: CLI model management (
 
 ---
 
-## 1. CLI Quick Flow (`models` → `pull` → `serve`)
+## 1. Agent-First CLI Flow (`doctor` → `models` → `pull` → `run` / `serve`)
 
 ```bash
+# Machine-readable hardware & VRAM diagnostics (auto-recommends fitting models)
+warpbit doctor --json
+
 # List all 29 official checkpoints with short aliases & VRAM requirements
 warpbit models
 warpbit models --category flagship
@@ -15,8 +18,15 @@ warpbit models --category flagship
 warpbit pull qwen3.8-27b --source ms
 # warpbit pull qwen3.8-27b --source hf
 
-# Launch OpenAI-compatible vLLM API server (supports aliases + --auto-pull)
+# One-shot prompt execution for scripts & AI Agents (supports stdin piping & --json)
+warpbit run qwen3.8-27b "Explain Rand-Sign H_128 in two sentences." --json
+echo "Write a binary search in Python." | warpbit run qwen3.8-27b --max-tokens 256
+
+# Launch OpenAI-compatible vLLM API server (supports aliases, --auto-pull, --api-key, --served-model-name)
 warpbit serve qwen3.8-27b --auto-pull --source ms --host 0.0.0.0 --port 8000 --max-model-len 4096
+
+# Preview the resolved launch command without starting the server
+warpbit serve qwen3.8-27b --port 8000 --served-model-name warpbit-27b --print-cmd
 ```
 
 ---

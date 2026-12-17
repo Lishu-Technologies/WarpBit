@@ -1,6 +1,6 @@
 """WarpBit v0.7: Data-free ultra-low-bit CUDA & AMD ROCm/HIP kernels, multi-GPU EP, and plugin SDK."""
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 from warpbit import backends, catalog, v6, v7_ep
 from warpbit.vllm_plugin import detect_checkpoint_format, install_vllm_patch

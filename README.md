@@ -9,7 +9,7 @@
 ### on consumer NVIDIA / AMD GPUs and domestic accelerators
 
 [![CI](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.0-0ea5e9.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.7.2-0ea5e9.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![HuggingFace](https://img.shields.io/badge/HuggingFace-29_Checkpoints-f59e0b.svg)](https://huggingface.co/Jugan1996)
@@ -44,11 +44,15 @@ warpbit build && warpbit doctor
 ```
 
 ```bash
-# List all 29 checkpoints & pull via ModelScope (ms) or HuggingFace (hf)
+# List all 29 checkpoints, inspect hardware recommendations (JSON-ready for Agents), & pull
+warpbit doctor --json
 warpbit models
 warpbit pull qwen3.8-27b --source ms
 
-# Serve OpenAI-compatible vLLM API (plugs into Dify, Open WebUI, LangChain, Cursor)
+# One-shot CLI / Agent prompt execution (stdin piping & --json supported)
+warpbit run qwen3.8-27b "Explain Rand-Sign H_128 in two sentences." --json
+
+# Serve OpenAI-compatible vLLM API (plugs into Dify, Open WebUI, LangChain, Cursor, AI Agents)
 warpbit serve qwen3.8-27b --auto-pull --host 0.0.0.0 --port 8000 --max-model-len 4096
 
 # Inspect hardware backends (`warpbit.backends` plugin ABI) & run unit tests
@@ -140,9 +144,9 @@ Full silicon telemetry, 8x Hygon DCU trillion-parameter runs, and scope disclosu
 
 ---
 
-## Licensing & Commercial Contact
+## Licensing & Commercial Tiers
 
-- **Runtime & Kernels**: Dual-licensed under [**GNU AGPL-3.0-or-later**](LICENSE) and a [**Commercial License**](COMMERCIAL_LICENSE.md).
-- **Commercial Offerings**: AGPL-free licensing, private data-free quantizer factory, hardened WarpBit Vault SDK (note: the OSS `VaultKey` in `warpbit/v6/f2_fastreg.py` provides deterministic keyed codebook obfuscation, not standalone cryptographic DRM), and commercial native backends + trillion-parameter serving pipelines for 6 domestic AI accelerators.
+- **Community / Open-Source (Free under [GNU AGPL-3.0-or-later](LICENSE))**: Personal use, academic research, reproducible benchmarking, and open-source integration across NVIDIA CUDA, AMD ROCm/HIP, and Hygon HIP reference kernels.
+- **Commercial / Enterprise ([`COMMERCIAL_LICENSE.md`](COMMERCIAL_LICENSE.md))**: Required for **closed-source commercial products**, **paid/hosted inference API services** without AGPL-3.0 disclosure, **6 domestic AI accelerator native backends & trillion-parameter clusters**, the private data-free quantizer factory, and the hardened binary WarpBit Vault SDK (note: the OSS `VaultKey` in `warpbit/v6/f2_fastreg.py` provides deterministic keyed codebook obfuscation, not standalone cryptographic DRM).
 - **Upstream Model Licenses**: Pre-quantized derivative checkpoints remain governed by their respective upstream base-model licenses (see [`docs/MODEL_ZOO.md`](docs/MODEL_ZOO.md#4-upstream-model-licenses--methodological-notes)).
-- **Contact**: [founder@lishudijun.com](mailto:founder@lishudijun.com) · WeChat: `MG31t96` · Portal: [github.lishudijun.com](https://github.lishudijun.com)
+- **Contact (7-day PoC / licensing)**: [founder@lishudijun.com](mailto:founder@lishudijun.com) · WeChat: `MG31t96` · Portal: [github.lishudijun.com](https://github.lishudijun.com)

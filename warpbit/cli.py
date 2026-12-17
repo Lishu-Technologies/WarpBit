@@ -1,4 +1,4 @@
-"""Command-line interface for WarpBit (build, doctor, backends, models, pull, serve, smoke)."""
+"""Command-line interface for WarpBit (build, doctor, backends, models, pull, run, serve, smoke)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,24 @@ from warpbit.backends import get_backend, list_backends
 from warpbit.catalog import default_cache_dir, list_catalog, pull_model, resolve_model_spec
 from warpbit.kernels import find_lib_dir
 from warpbit.vllm_plugin import detect_checkpoint_format, install_vllm_patch
+
+
+_KERNEL_LIBS = (
+    "libwarpbit_h4.so",
+    "libwarpbit_t25.so",
+    "libwarpbit_t25_1024s.so",
+    "libwarpbit_zc.so",
+    "libwarpbit_256s.so",
+    "libwarpbit_infkv.so",
+    "libwarpbit_ep.so",
+)
+
+_NATIVE_SOURCES = (
+    "f2_fastreg_v3.cu",
+    "polyglot_f2_kernels.cu",
+    "warpinf_f2_kv.cu",
+    "warpbit_universal_ep.cu",
+)
 
 
 def _with_plugin_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -112,45 +130,118 @@ def cmd_pull(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_doctor(_args: argparse.Namespace) -> int:
+def _recommend_models_for_vram(vram_gib: float | None, limit: int = 6) -> list[dict[str, object]]:
+    if not vram_gib or vram_gib <= 0:
+        return []
+    fits = [e for e in list_catalog("all") if e.min_vram_gb <= vram_gib + 0.5]
+    fits.sort(key=lambda e: (-e.min_vram_gb, e.category != "flagship", e.category != "llm", e.alias))
+    return [
+        {
+            "alias": e.alias,
+            "category": e.category,
+            "track": e.track,
+            "eff_bitrate": e.eff_bitrate,
+            "min_vram_gb": e.min_vram_gb,
+            "weights_gib": e.weights_gib,
+        }
+        for e in fits[:limit]
+    ]
+
+
+def collect_doctor_report() -> dict[str, object]:
     import torch
 
     be = get_backend()
-    print(f"WarpBit version : {__version__}")
-    print(f"Active backend  : {be.capabilities.name} ({be.device_summary()})")
-    print(f"Python          : {sys.version.split()[0]}")
-    print(f"PyTorch         : {torch.__version__}")
     is_hip = getattr(torch.version, "hip", None) is not None
-    print(f"GPU runtime     : {'ROCm/HIP ' + str(torch.version.hip) if is_hip else ('CUDA ' + str(torch.version.cuda))}")
-    print(f"GPU available   : {torch.cuda.is_available()}")
-    if torch.cuda.is_available():
-        cc = torch.cuda.get_device_capability(0)
-        mem = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-        print(f"GPU 0           : {torch.cuda.get_device_name(0)} (cc={cc[0]}.{cc[1]}, {mem:.2f} GiB)")
+    gpu_avail = bool(torch.cuda.is_available())
+    gpu_count = int(torch.cuda.device_count()) if gpu_avail else 0
+    gpus: list[dict[str, object]] = []
+    total_vram_gib: float | None = None
+    if gpu_avail:
+        total_bytes = 0
+        for idx in range(gpu_count):
+            props = torch.cuda.get_device_properties(idx)
+            cc = torch.cuda.get_device_capability(idx)
+            mem_gib = round(props.total_memory / (1024 ** 3), 2)
+            total_bytes += props.total_memory
+            gpus.append(
+                {
+                    "index": idx,
+                    "name": torch.cuda.get_device_name(idx),
+                    "compute_capability": f"{cc[0]}.{cc[1]}",
+                    "vram_gib": mem_gib,
+                }
+            )
+        total_vram_gib = round(total_bytes / (1024 ** 3), 2)
+
     try:
         import vllm
-        print(f"vLLM            : {vllm.__version__}")
+
+        vllm_ver: str | None = getattr(vllm, "__version__", "installed")
     except ImportError:
-        print("vLLM            : NOT INSTALLED (pip install vllm)")
+        vllm_ver = None
+
     lib_dir = find_lib_dir()
-    print(f"Kernel lib dir  : {lib_dir}")
-    for name in (
-        "libwarpbit_h4.so",
-        "libwarpbit_t25.so",
-        "libwarpbit_t25_1024s.so",
-        "libwarpbit_zc.so",
-        "libwarpbit_256s.so",
-        "libwarpbit_infkv.so",
-        "libwarpbit_ep.so",
-    ):
+    kernels: dict[str, dict[str, object]] = {}
+    for name in _KERNEL_LIBS:
         p = lib_dir / name
-        status = f"OK ({p.stat().st_size / 1024:.0f} KB)" if p.exists() else "MISSING (run `warpbit build`)"
-        print(f"  - {name:<24}: {status}")
+        kernels[name] = {
+            "present": p.exists(),
+            "size_kb": round(p.stat().st_size / 1024, 1) if p.exists() else 0.0,
+        }
+
     csrc_dir = Path(__file__).resolve().parent.parent / "csrc"
+    native_sources = {name: (csrc_dir / name).exists() for name in _NATIVE_SOURCES}
+
+    return {
+        "warpbit_version": __version__,
+        "active_backend": be.capabilities.name,
+        "backend_device": be.device_summary(),
+        "python": sys.version.split()[0],
+        "pytorch": torch.__version__,
+        "gpu_runtime": f"ROCm/HIP {torch.version.hip}" if is_hip else f"CUDA {torch.version.cuda}",
+        "gpu_available": gpu_avail,
+        "gpu_count": gpu_count,
+        "total_vram_gib": total_vram_gib,
+        "gpus": gpus,
+        "vllm": vllm_ver,
+        "kernel_lib_dir": str(lib_dir),
+        "kernels": kernels,
+        "native_sources": native_sources,
+        "recommended_models": _recommend_models_for_vram(total_vram_gib),
+    }
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    report = collect_doctor_report()
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2))
+        return 0
+
+    print(f"WarpBit version : {report['warpbit_version']}")
+    print(f"Active backend  : {report['active_backend']} ({report['backend_device']})")
+    print(f"Python          : {report['python']}")
+    print(f"PyTorch         : {report['pytorch']}")
+    print(f"GPU runtime     : {report['gpu_runtime']}")
+    print(f"GPU available   : {report['gpu_available']} (count={report['gpu_count']})")
+    for g in report["gpus"]:  # type: ignore[union-attr]
+        print(f"GPU {g['index']}           : {g['name']} (cc={g['compute_capability']}, {g['vram_gib']:.2f} GiB)")
+    print(f"vLLM            : {report['vllm'] or 'NOT INSTALLED (pip install vllm)'}")
+    print(f"Kernel lib dir  : {report['kernel_lib_dir']}")
+    for name, info in report["kernels"].items():  # type: ignore[union-attr]
+        status = f"OK ({info['size_kb']:.0f} KB)" if info["present"] else "MISSING (run `warpbit build`)"
+        print(f"  - {name:<24}: {status}")
     print("WarpBit v0.6 / v0.7 Native Sources:")
-    for name in ("f2_fastreg_v3.cu", "polyglot_f2_kernels.cu", "warpinf_f2_kv.cu", "warpbit_universal_ep.cu"):
-        p = csrc_dir / name
-        print(f"  - {name:<24}: {'READY' if p.exists() else 'MISSING'}")
+    for name, ready in report["native_sources"].items():  # type: ignore[union-attr]
+        print(f"  - {name:<24}: {'READY' if ready else 'MISSING'}")
+    recs = report["recommended_models"]
+    if recs:
+        print(f"Recommended Models for {report['total_vram_gib']:.1f} GiB total VRAM:")
+        for r in recs:  # type: ignore[union-attr]
+            print(
+                f"  - {r['alias']:<18} [{r['category']}] {r['eff_bitrate']} "
+                f"({r['weights_gib']}, min {r['min_vram_gb']}G)"
+            )
     return 0
 
 
@@ -163,12 +254,147 @@ def cmd_v6_verify(_args: argparse.Namespace) -> int:
     return subprocess.call([sys.executable, str(test_py)])
 
 
+def _build_serve_command(args: argparse.Namespace, resolved: str) -> list[str]:
+    cmd = ["vllm", "serve", resolved]
+    extra = list(args.vllm_args)
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+
+    def _has_flag(flag: str) -> bool:
+        return any(tok == flag or tok.startswith(f"{flag}=") for tok in extra)
+
+    if args.host and not _has_flag("--host"):
+        cmd.extend(["--host", args.host])
+    if args.port and not _has_flag("--port"):
+        cmd.extend(["--port", str(args.port)])
+    if args.served_model_name and not _has_flag("--served-model-name"):
+        cmd.extend(["--served-model-name", args.served_model_name])
+    if args.max_model_len and not _has_flag("--max-model-len"):
+        cmd.extend(["--max-model-len", str(args.max_model_len)])
+    if args.api_key and not _has_flag("--api-key"):
+        cmd.extend(["--api-key", args.api_key])
+    if not _has_flag("--trust-remote-code"):
+        cmd.append("--trust-remote-code")
+    cmd.extend(extra)
+    return cmd
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     resolved = _resolve_local_or_cached(args.model, auto_pull=args.auto_pull, source=args.source)
     fmt = detect_checkpoint_format(resolved)
+    cmd = _build_serve_command(args, resolved)
+    display_host = "127.0.0.1" if args.host in ("0.0.0.0", "::", "") else args.host
+    served_name = args.served_model_name or Path(resolved).name
+    if args.print_cmd:
+        print(
+            json.dumps(
+                {
+                    "resolved_model": resolved,
+                    "detected_format": fmt or "standard_vllm",
+                    "openai_base_url": f"http://{display_host}:{args.port}/v1",
+                    "served_model_name": served_name,
+                    "command": cmd,
+                },
+                indent=2,
+            )
+        )
+        return 0
     print(f"[WarpBit CLI] Serving '{resolved}' (detected format: {fmt or 'standard vLLM / hub id'})")
-    cmd = ["vllm", "serve", resolved, *args.vllm_args]
+    print(f"[WarpBit CLI] OpenAI API endpoint : http://{display_host}:{args.port}/v1 (model={served_name})")
+    print(
+        f"[WarpBit CLI] Quick curl test     : curl http://{display_host}:{args.port}/v1/chat/completions "
+        f'-H "Content-Type: application/json" '
+        f'-d \'{{"model":"{served_name}","messages":[{{"role":"user","content":"Hello"}}]}}\''
+    )
     return subprocess.call(cmd, env=_with_plugin_env())
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    prompt_text = args.prompt
+    if not prompt_text and not sys.stdin.isatty():
+        prompt_text = sys.stdin.read().strip()
+    if not prompt_text:
+        print("ERROR: provide a prompt argument or pipe text via stdin.", file=sys.stderr)
+        return 2
+
+    resolved = _resolve_local_or_cached(
+        args.model, auto_pull=args.auto_pull and not args.dry_run, source=args.source
+    )
+    fmt = detect_checkpoint_format(resolved)
+    full_prompt = f"{args.system}\n\n{prompt_text}" if args.system else prompt_text
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "resolved_model": resolved,
+                    "detected_format": fmt or "standard_vllm",
+                    "prompt_chars": len(full_prompt),
+                    "max_tokens": args.max_tokens,
+                    "temperature": args.temperature,
+                    "max_model_len": args.max_model_len,
+                    "gpu_memory_utilization": args.gpu_memory_utilization,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if os.environ.get("_WARPBIT_RUN_CHILD") != "1":
+        env = _with_plugin_env({"_WARPBIT_RUN_CHILD": "1"})
+        return subprocess.call([sys.executable, "-m", "warpbit.cli", *sys.argv[1:]], env=env)
+
+    install_vllm_patch()
+    from vllm import LLM, SamplingParams
+
+    max_seqs = 1 if fmt in ("t25", "t25_1024s", "v6_f2") else 4
+    kwargs = dict(
+        model=resolved,
+        dtype="half",
+        max_model_len=args.max_model_len,
+        max_num_seqs=max_seqs,
+        max_num_batched_tokens=512 if fmt in ("t25", "t25_1024s", "v6_f2") else args.max_model_len,
+        gpu_memory_utilization=args.gpu_memory_utilization,
+        language_model_only=True,
+        enable_prefix_caching=False,
+        trust_remote_code=True,
+    )
+    t_load = time.perf_counter()
+    llm = LLM(**kwargs)
+    load_s = time.perf_counter() - t_load
+
+    sp = SamplingParams(temperature=args.temperature, max_tokens=args.max_tokens)
+    t_gen = time.perf_counter()
+    outputs = llm.generate([full_prompt], sp, use_tqdm=False)
+    gen_s = time.perf_counter() - t_gen
+
+    out = outputs[0].outputs[0]
+    text = out.text.strip()
+    n_toks = len(out.token_ids)
+    tps = n_toks / max(gen_s, 1e-6)
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "model": resolved,
+                    "detected_format": fmt or "standard_vllm",
+                    "output": text,
+                    "completion_tokens": n_toks,
+                    "load_seconds": round(load_s, 3),
+                    "generate_seconds": round(gen_s, 3),
+                    "tokens_per_second": round(tps, 2),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    else:
+        print(text)
+        print(
+            f"\n[WarpBit run] {n_toks} tokens in {gen_s:.2f}s ({tps:.2f} tok/s; load {load_s:.2f}s)",
+            file=sys.stderr,
+        )
+    return 0
 
 
 def cmd_smoke(args: argparse.Namespace) -> int:
@@ -230,7 +456,8 @@ def main() -> int:
     p_build.add_argument("--arch", default="", help="Target arch (e.g. sm_86, sm_120, gfx1100, gfx936). Auto-detected if omitted.")
     p_build.set_defaults(func=cmd_build)
 
-    p_doc = sub.add_parser("doctor", help="Check GPU, active backend, PyTorch, vLLM, and compiled WarpBit kernels")
+    p_doc = sub.add_parser("doctor", help="Check GPU, active backend, PyTorch, vLLM, kernels & recommended models")
+    p_doc.add_argument("--json", action="store_true", help="Output machine-readable JSON for scripts & AI agents")
     p_doc.set_defaults(func=cmd_doctor)
 
     p_be = sub.add_parser("backends", help="List built-in and third-party hardware backends (`warpbit.backends` plugins)")
@@ -248,11 +475,30 @@ def main() -> int:
     p_pull.add_argument("--dir", default="", help="Optional custom output directory")
     p_pull.set_defaults(func=cmd_pull)
 
-    p_serve = sub.add_parser("serve", help="Launch OpenAI-compatible vLLM API server (supports aliases, Dify/LangChain/OpenWebUI)")
+    p_run = sub.add_parser("run", help="One-shot CLI / Agent prompt execution (supports stdin piping & --json)")
+    p_run.add_argument("model", help="Catalog alias, local checkpoint path, or HF repo ID")
+    p_run.add_argument("prompt", nargs="?", default="", help="Prompt text (optional if piped via stdin)")
+    p_run.add_argument("--system", default="", help="Optional system instruction prepended to the prompt")
+    p_run.add_argument("--max-tokens", type=int, default=256)
+    p_run.add_argument("--temperature", type=float, default=0.0)
+    p_run.add_argument("--max-model-len", type=int, default=4096)
+    p_run.add_argument("--gpu-memory-utilization", type=float, default=0.92)
+    p_run.add_argument("--auto-pull", action="store_true", help="Auto-download checkpoint if alias is not cached locally")
+    p_run.add_argument("--source", default="auto", choices=["auto", "ms", "hf"], help="Download mirror for --auto-pull")
+    p_run.add_argument("--json", action="store_true", help="Output structured JSON (ideal for AI agents & pipelines)")
+    p_run.add_argument("--dry-run", action="store_true", help="Print resolved run config as JSON without loading GPU")
+    p_run.set_defaults(func=cmd_run)
+
+    p_serve = sub.add_parser("serve", help="Launch OpenAI-compatible vLLM API server (supports aliases, Dify/LangChain/Agents)")
     p_serve.add_argument("model", help="Catalog alias, local checkpoint path, or HF repo ID")
+    p_serve.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0)")
+    p_serve.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+    p_serve.add_argument("--served-model-name", default="", help="Override OpenAI `model` name exposed by /v1/models")
+    p_serve.add_argument("--max-model-len", type=int, default=4096, help="Maximum context length (default: 4096)")
+    p_serve.add_argument("--api-key", default="", help="Optional Bearer API key for /v1/* endpoints")
     p_serve.add_argument("--auto-pull", action="store_true", help="Auto-download checkpoint if alias is not yet cached locally")
     p_serve.add_argument("--source", default="auto", choices=["auto", "ms", "hf"], help="Download mirror for --auto-pull")
-    p_serve.add_argument("vllm_args", nargs=argparse.REMAINDER, help="Additional flags passed through to `vllm serve`")
+    p_serve.add_argument("--print-cmd", action="store_true", help="Print resolved vLLM launch command as JSON and exit")
     p_serve.set_defaults(func=cmd_serve)
 
     p_smoke = sub.add_parser("smoke", help="Run a quick end-to-end generation smoke test on a checkpoint")
@@ -266,7 +512,11 @@ def main() -> int:
     p_v6 = sub.add_parser("v6-verify", help="Compile & run full GPU verification of WarpBit v6 extensions")
     p_v6.set_defaults(func=cmd_v6_verify)
 
-    args = parser.parse_args()
+    args, unknown = parser.parse_known_args()
+    if args.command == "serve":
+        args.vllm_args = unknown
+    elif unknown:
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     return args.func(args)
 
 

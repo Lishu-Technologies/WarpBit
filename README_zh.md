@@ -9,7 +9,7 @@
 ### 原生支持消费级 NVIDIA / AMD GPU 与国产异构算力集群
 
 [![CI](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.0-0ea5e9.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.7.2-0ea5e9.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![ModelScope](https://img.shields.io/badge/ModelScope-29_模型权重-6366f1.svg)](https://modelscope.cn/organization/jugan96)
@@ -44,9 +44,15 @@ warpbit build && warpbit doctor
 ```
 
 ```bash
-# 查看 29 个官方模型短名，优先从魔搭高速拉取并启动 OpenAI 兼容服务（直连 Dify / Open WebUI / LangChain）
+# 一键硬件体检（含按显存自动推荐模型，支持 --json 给 Agent 调用）与查看 29 个官方短名
+warpbit doctor --json
 warpbit models
 warpbit pull qwen3.8-27b --source ms
+
+# 单条命令直接跑推理（支持管道输入与 --json 结构化输出，免写加载脚本）
+warpbit run qwen3.8-27b "用两句话解释 Rand-Sign H_128" --json
+
+# 一键启动 OpenAI 兼容服务（直连 Dify / Open WebUI / LangChain / Cursor / AI Agent）
 warpbit serve qwen3.8-27b --auto-pull --host 0.0.0.0 --port 8000 --max-model-len 4096
 
 # 查看内置与第三方硬件后端插件（`warpbit.backends`）并运行单测
@@ -78,8 +84,11 @@ warpbit backends && pytest -v tests/unit
 
 ---
 
-## 许可与商务合作
+## 开源免费边界与商业分层授权
 
-- **开源许可**：推理运行时与 CUDA/ROCm HIP/Triton 开源内核采用 [**GNU AGPL-3.0-or-later**](LICENSE) 与 [**商业许可**](COMMERCIAL_LICENSE.md) 双重授权。
-- **商业授权范围**：去 AGPL 商业许可、私有免校准量化工厂、6 大国产 AI 芯片原生商业加速包与万亿参数多副本集群交付（可向芯片厂商、智算中心及投资尽调方提供预编译评估包）。
-- **联系方式**：邮箱 [founder@lishudijun.com](mailto:founder@lishudijun.com) · 微信 `MG31t96` · 门户 [github.lishudijun.com](https://github.lishudijun.com)
+- **社区开源版（免费 · [GNU AGPL-3.0-or-later](LICENSE)）**：个人学习、高校科研、可复现基准评测以及遵守 AGPL-3.0 的开源项目免费使用（涵盖 NVIDIA CUDA、AMD ROCm/HIP 与海光 HIP 参考算子、CLI 与插件 SDK）。
+- **企业商业授权（去 AGPL · 详见 [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md)）**：适用于以下场景——
+  1. **闭源商业产品 / 私有化一体机 / 商业托管推理 API 服务**（无需按 AGPL-3.0 开源上层业务代码）；
+  2. **6 大国产 AI 芯片原生商业加速包与万亿参数多副本集群交付**（海光 v4 LDS + 1.526T 集群、华为昇腾 910B2 Ascend C、沐曦 MACA、天数 CoreX、摩尔 MUSA、燧原 Triton-GCU）；
+  3. **私有免校准量化工厂定制**（7B–1T+ 全模态模型）与高强度二进制 **WarpBit Vault** 权保 SDK。
+- **7 天黑盒 PoC / 商务对接**：邮箱 [founder@lishudijun.com](mailto:founder@lishudijun.com) · 微信 `MG31t96` · 门户 [github.lishudijun.com](https://github.lishudijun.com)

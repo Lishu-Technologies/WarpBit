@@ -2,6 +2,14 @@
 
 All notable changes to WarpBit are documented in this file.
 
+## [0.7.2] - 2026-12-17
+
+### Added
+- **Agent-First One-Shot CLI (`warpbit run`)**: Execute prompts directly from the command line or via stdin pipes (`--json`, `--system`, `--max-tokens`, `--temperature`, `--auto-pull`, `--dry-run`) without writing Python loader scripts.
+- **Machine-Readable Diagnostics (`warpbit doctor --json`)**: Emits full structured GPU/backend/kernel JSON plus VRAM-aware `recommended_models` auto-matched against the 29-checkpoint catalog.
+- **Ergonomic OpenAI Server Defaults (`warpbit serve`)**: First-class `--host`, `--port`, `--served-model-name`, `--max-model-len`, `--api-key`, `--print-cmd`, and instant ready-to-paste `curl` endpoint banner on startup.
+- **Clarified Dual-License Tier Matrix (`COMMERCIAL_LICENSE.md`, `README.md`, `README_zh.md`)**: Explicit Free Community (`AGPL-3.0`) vs. Commercial / Hosted API / 6 Domestic Silicon Native Pack / Vault SDK boundaries.
+
 ## [0.7.1] - 2026-12-17
 
 ### Added

@@ -115,3 +115,55 @@ def test_cli_models_and_backends_json():
     b_data = json.loads(res_b.stdout)
     assert "active_backend" in b_data
     assert len(b_data["backends"]) >= 3
+
+
+def test_cli_doctor_json_and_vram_recommendations():
+    from warpbit.cli import _recommend_models_for_vram
+
+    recs_12g = _recommend_models_for_vram(12.0, limit=10)
+    assert len(recs_12g) >= 3
+    assert all(r["min_vram_gb"] <= 12.5 for r in recs_12g)
+    assert _recommend_models_for_vram(None) == []
+
+    repo_root = Path(__file__).resolve().parents[2]
+    env = {**subprocess.os.environ, "PYTHONPATH": str(repo_root)}
+    res = subprocess.run(
+        [sys.executable, "-m", "warpbit.cli", "doctor", "--json"],
+        capture_output=True, text=True, check=True, env=env,
+    )
+    doc = json.loads(res.stdout)
+    assert doc["warpbit_version"] == "0.7.2"
+    assert "active_backend" in doc
+    assert "kernels" in doc and "libwarpbit_ep.so" in doc["kernels"]
+    assert "recommended_models" in doc
+
+
+def test_cli_serve_print_cmd_and_run_dry_run():
+    repo_root = Path(__file__).resolve().parents[2]
+    env = {**subprocess.os.environ, "PYTHONPATH": str(repo_root)}
+
+    res_s = subprocess.run(
+        [
+            sys.executable, "-m", "warpbit.cli", "serve", "qwen3.8-27b",
+            "--port", "8123", "--served-model-name", "wb-27b", "--api-key", "demo",
+            "--tensor-parallel-size", "2", "--print-cmd",
+        ],
+        capture_output=True, text=True, check=True, env=env,
+    )
+    s_data = json.loads(res_s.stdout)
+    assert s_data["openai_base_url"] == "http://127.0.0.1:8123/v1"
+    assert s_data["served_model_name"] == "wb-27b"
+    assert "--port" in s_data["command"] and "8123" in s_data["command"]
+    assert "--api-key" in s_data["command"] and "demo" in s_data["command"]
+    assert "--tensor-parallel-size" in s_data["command"] and "2" in s_data["command"]
+    assert "--trust-remote-code" in s_data["command"]
+
+    # Test stdin piping with `warpbit run --dry-run`
+    res_r = subprocess.run(
+        [sys.executable, "-m", "warpbit.cli", "run", "qwen3.8-27b", "--system", "Be brief.", "--dry-run"],
+        input="Hello WarpBit\n",
+        capture_output=True, text=True, check=True, env=env,
+    )
+    r_data = json.loads(res_r.stdout)
+    assert r_data["prompt_chars"] == len("Be brief.\n\nHello WarpBit")
+    assert r_data["max_tokens"] == 256
