@@ -14,7 +14,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![HuggingFace](https://img.shields.io/badge/HuggingFace-29_Checkpoints-f59e0b.svg)](https://huggingface.co/Jugan1996)
 
-[Quick Start](#quick-start) · [Model Zoo](docs/MODEL_ZOO.md) · [Hardware Matrix](docs/HARDWARE.md) · [Multi-GPU DPxEP](docs/MULTI_GPU_EP.md) · [Benchmarks](results/README.md) · [中文](README_zh.md)
+[Quick Start](#quick-start) · [Integrations & Plugin SDK](docs/INTEGRATIONS.md) · [Model Zoo](docs/MODEL_ZOO.md) · [Hardware Matrix](docs/HARDWARE.md) · [Multi-GPU DPxEP](docs/MULTI_GPU_EP.md) · [Benchmarks](results/README.md) · [中文](README_zh.md)
 
 </div>
 
@@ -44,12 +44,18 @@ warpbit build && warpbit doctor
 ```
 
 ```bash
-# Serve any WarpBit LLM via OpenAI-compatible vLLM API (tested on vLLM 0.34)
-warpbit serve Jugan1996/Qwen3.8-27B-WarpBit-v6 --host 0.0.0.0 --port 8000 --max-model-len 4096
+# List all 29 checkpoints & pull via ModelScope (ms) or HuggingFace (hf)
+warpbit models
+warpbit pull qwen3.8-27b --source ms
 
-# Verify consumer multi-GPU DP x EP scheduler & CPU unit tests
-pytest -v tests/unit
+# Serve OpenAI-compatible vLLM API (plugs into Dify, Open WebUI, LangChain, Cursor)
+warpbit serve qwen3.8-27b --auto-pull --host 0.0.0.0 --port 8000 --max-model-len 4096
+
+# Inspect hardware backends (`warpbit.backends` plugin ABI) & run unit tests
+warpbit backends && pytest -v tests/unit
 ```
+
+See **[`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)** for OpenAI SDK / LangChain / Dify snippets, Dockerfiles (`docker/`), and the third-party hardware backend plugin SDK (`entry-points."warpbit.backends"`).
 
 ---
 

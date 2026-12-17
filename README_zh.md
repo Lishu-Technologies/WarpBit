@@ -14,7 +14,7 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![ModelScope](https://img.shields.io/badge/ModelScope-29_模型权重-6366f1.svg)](https://modelscope.cn/organization/jugan96)
 
-[快速开始](#快速开始) · [完整模型库](docs/MODEL_ZOO.md) · [硬件适配矩阵](docs/HARDWARE.md) · [多卡 DP×EP](docs/MULTI_GPU_EP.md) · [原始实测 JSON](results/README.md) · [English](README.md)
+[快速开始](#快速开始) · [平台集成与插件 SDK](docs/INTEGRATIONS.md) · [完整模型库](docs/MODEL_ZOO.md) · [硬件适配矩阵](docs/HARDWARE.md) · [多卡 DP×EP](docs/MULTI_GPU_EP.md) · [原始实测 JSON](results/README.md) · [English](README.md)
 
 </div>
 
@@ -44,12 +44,16 @@ warpbit build && warpbit doctor
 ```
 
 ```bash
-# 通过 OpenAI 兼容 vLLM API 启动服务（魔搭/HF 权重均可直接加载）
-warpbit serve jugan96/Qwen3.8-27B-WarpBit-v6 --host 0.0.0.0 --port 8000 --max-model-len 4096
+# 查看 29 个官方模型短名，优先从魔搭高速拉取并启动 OpenAI 兼容服务（直连 Dify / Open WebUI / LangChain）
+warpbit models
+warpbit pull qwen3.8-27b --source ms
+warpbit serve qwen3.8-27b --auto-pull --host 0.0.0.0 --port 8000 --max-model-len 4096
 
-# 运行多卡 DP x EP 调度与纯 CPU 单元测试
-pytest -v tests/unit
+# 查看内置与第三方硬件后端插件（`warpbit.backends`）并运行单测
+warpbit backends && pytest -v tests/unit
 ```
+
+完整第三方平台接入（OpenAI SDK / LangChain / Dify）、Docker 容器模板（`docker/`）及国产芯片厂商后端插件开发协议见 **[`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)**。
 
 ---
 

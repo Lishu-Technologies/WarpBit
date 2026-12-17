@@ -1,0 +1,33 @@
+services:
+  warpbit-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.cuda
+      args:
+        CUDA_ARCH: "${CUDA_ARCH:-sm_86}"
+    image: warpbit:v0.7-cuda
+    ports:
+      - "8000:8000"
+    volumes:
+      - "${WARPBIT_MODELS_DIR:-~/.cache/warpbit/models}:/models"
+    environment:
+      - WARPBIT_CACHE_DIR=/models
+      - WARPBIT_MIRROR=${WARPBIT_MIRROR:-ms}
+      - HF_TOKEN=${HF_TOKEN:-}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command:
+      - serve
+      - "${WARPBIT_MODEL:-qwen3.8-27b}"
+      - --auto-pull
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --max-model-len
+      - "4096"

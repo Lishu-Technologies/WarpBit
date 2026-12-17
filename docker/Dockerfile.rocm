@@ -1,0 +1,18 @@
+# WarpBit v0.7 AMD ROCm / HIP Developer Container (RDNA 3/4, CDNA, Hygon HIP)
+FROM rocm/pytorch:rocm7.2_ubuntu24.04_py3.12_pytorch_release_2.6.0
+
+ENV PYTHONUNBUFFERED=1 \
+    WARPBIT_CACHE_DIR=/models
+
+WORKDIR /opt/warpbit
+COPY . /opt/warpbit
+
+RUN pip install --no-cache-dir huggingface_hub modelscope && \
+    pip install --no-cache-dir --no-build-isolation -e .
+
+ARG ROCM_ARCH=""
+RUN if [ -n "$ROCM_ARCH" ]; then ROCM_ARCH="$ROCM_ARCH" warpbit build; fi
+
+EXPOSE 8000
+ENTRYPOINT ["warpbit"]
+CMD ["doctor"]

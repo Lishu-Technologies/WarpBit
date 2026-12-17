@@ -2,6 +2,14 @@
 
 All notable changes to WarpBit are documented in this file.
 
+## [0.7.1] - 2026-12-17
+
+### Added
+- **Third-Party Hardware Backend Plugin ABI** (`warpbit/backends.py`): `WarpBitBackend` ABC, `BackendCapabilities`, `register_backend()`, `WARPBIT_BACKEND` override, and automatic Python entry-point discovery (`[project.entry-points."warpbit.backends"]`) for external accelerator & commercial plugins.
+- **Official Model Catalog & Dual-Hub CLI** (`warpbit/catalog.py`, `warpbit/cli.py`): `warpbit models`, `warpbit pull <alias> --source ms|hf`, `warpbit backends`, `warpbit serve <alias> --auto-pull`, and `libwarpbit_ep.so` detection in `warpbit doctor`.
+- **Developer Deployment & Ecosystem Guide**: `docker/Dockerfile.cuda`, `docker/Dockerfile.rocm`, `docker/docker-compose.yml`, and `docs/INTEGRATIONS.md` (OpenAI SDK, LangChain, Dify, Open WebUI, and custom backend plugin SDK).
+- **Pure-CPU Unit Tests** (`tests/unit/test_backends_and_cli.py`) verifying backend plugin priority/override, all 29 catalog entries, and CLI JSON outputs.
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

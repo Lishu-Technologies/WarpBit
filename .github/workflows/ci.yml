@@ -29,4 +29,4 @@ jobs:
           python -O -m pytest -v tests/unit
       - name: Lint core unit tests & CLI with ruff
         run: |
-          ruff check tests/unit/test_warpbit_cpu.py tests/unit/test_v7_ep_scheduler.py warpbit/cli.py warpbit/kernels.py warpbit/v6/_ext.py warpbit/v7_ep.py
+          ruff check tests/unit/test_warpbit_cpu.py tests/unit/test_v7_ep_scheduler.py tests/unit/test_backends_and_cli.py warpbit/cli.py warpbit/backends.py warpbit/catalog.py warpbit/kernels.py warpbit/v6/_ext.py warpbit/v7_ep.py

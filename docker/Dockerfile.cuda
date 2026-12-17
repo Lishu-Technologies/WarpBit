@@ -1,0 +1,24 @@
+# WarpBit v0.7 NVIDIA CUDA Developer Container (OpenAI-compatible vLLM API)
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    WARPBIT_CACHE_DIR=/models
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip python3-dev git build-essential ninja-build && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/warpbit
+COPY . /opt/warpbit
+
+RUN pip3 install --no-cache-dir --break-system-packages torch>=2.5 vllm>=0.30 huggingface_hub modelscope && \
+    pip3 install --no-cache-dir --break-system-packages --no-build-isolation -e .
+
+# Optional: pass --build-arg CUDA_ARCH=sm_86 (or build at container start for host GPU)
+ARG CUDA_ARCH=""
+RUN if [ -n "$CUDA_ARCH" ]; then CUDA_ARCH="$CUDA_ARCH" warpbit build; fi
+
+EXPOSE 8000
+ENTRYPOINT ["warpbit"]
+CMD ["doctor"]
