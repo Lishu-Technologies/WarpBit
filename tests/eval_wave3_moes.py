@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit/tests")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pyarrow.parquet as pq
 import torch
@@ -35,8 +35,8 @@ from warpbit.kernels import get_h4_lib
 from warpbit.v6 import VaultKey
 from warpbit.v6._ext import get_f2v3_ext
 
-WT2_PATH = Path("/home/ma/eval_benchmarks/wikitext-2-raw-v1/test-00000-of-00001.parquet")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/eval_wave3_moes.json")
+WT2_PATH = Path(os.environ.get("WARPBIT_WT2_PARQUET", "./wikitext-2-raw-v1/test-00000-of-00001.parquet"))
+OUT_JSON = Path(os.environ.get("WARPBIT_OUT_JSON", str(Path(__file__).resolve().parents[1] / "output" / "eval_wave3_moes.json")))
 
 CODE_TASKS = [
     ("two_sum", "Write a Python function `two_sum(nums, target)` returning a sorted list of two distinct 0-based indices whose values sum to target.", "assert two_sum([2,7,11,15], 9) == [0,1] and two_sum([3,2,4], 6) == [1,2]"),
@@ -314,8 +314,8 @@ def main():
     dev = torch.device("cuda:0")
     results = json.loads(OUT_JSON.read_text(encoding="utf-8")) if OUT_JSON.exists() else {}
     for name, path in [
-        ("Qwen3-Coder-30B-A3B-WarpBit-T1.5", Path("/mnt/d/models_wave3/Qwen3-Coder-30B-A3B-WarpBit-T1.5")),
-        ("GLM-4.7-Flash-WarpBit-T1.5", Path("/mnt/d/models_wave3/GLM-4.7-Flash-WarpBit-T1.5")),
+        ("Qwen3-Coder-30B-A3B-WarpBit-T1.5", Path(os.environ.get("QWEN3_CODER_DIR", "./Qwen3-Coder-30B-A3B-WarpBit-T1.5"))),
+        ("GLM-4.7-Flash-WarpBit-T1.5", Path(os.environ.get("GLM47_FLASH_DIR", "./GLM-4.7-Flash-WarpBit-T1.5"))),
     ]:
         if name in results:
             print(f"[SKIP CACHED] {name}: WT2={results[name]['wt2_ppl']} | pass@1={results[name]['python_pass1_pct']}%", flush=True)

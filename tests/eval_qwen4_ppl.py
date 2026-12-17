@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit/tests")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pyarrow.parquet as pq
 import torch
@@ -23,8 +23,8 @@ from transformers import AutoTokenizer
 import run_qwen4_35b_1bit_spec_bench as base_q4
 from run_qwen4_35b_1bit_cudagraph_spec import FastPread4BitPLE
 
-WT2_PATH = Path("/home/ma/eval_benchmarks/wikitext-2-raw-v1/test-00000-of-00001.parquet")
-OUT_JSON = Path(os.environ.get("QWEN4_PPL_OUT_JSON", "/mnt/d/antigravity/WarpBit/output/eval_qwen4_35b_1bit_ppl.json"))
+WT2_PATH = Path(os.environ.get("WARPBIT_WT2_PARQUET", "./wikitext-2-raw-v1/test-00000-of-00001.parquet"))
+OUT_JSON = Path(os.environ.get("QWEN4_PPL_OUT_JSON", str(Path(__file__).resolve().parents[1] / "output" / "eval_qwen4_35b_1bit_ppl.json")))
 
 
 class _FastPLEModule(nn.Module):

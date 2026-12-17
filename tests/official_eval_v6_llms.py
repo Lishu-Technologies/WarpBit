@@ -86,7 +86,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--out-json", required=True)
-    ap.add_argument("--bench-dir", default="/home/ma/eval_benchmarks")
+    ap.add_argument("--bench-dir", default=os.environ.get("WARPBIT_BENCH_DIR", "./eval_benchmarks"))
     ap.add_argument("--n-arc", type=int, default=50)
     ap.add_argument("--n-arce", type=int, default=50)
     ap.add_argument("--n-boolq", type=int, default=50)

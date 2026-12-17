@@ -6,11 +6,12 @@ from __future__ import annotations
 import gc
 import inspect
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import torch
 import torch.nn.functional as F
@@ -24,8 +25,8 @@ from warpbit.dit import (
     warpbit_sage_sdpa_context,
 )
 
-CKPT = Path("/mnt/d/models_wave3/FLUX.2-dev-WarpBit-T2.5/transformer")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/verify_flux2_dev_rtx3060.json")
+CKPT = Path(os.environ.get("FLUX2_CKPT_DIR", "./FLUX.2-dev-WarpBit-T2.5/transformer"))
+OUT_JSON = Path(os.environ.get("WARPBIT_OUT_JSON", str(Path(__file__).resolve().parents[1] / "output" / "verify_flux2_dev_rtx3060.json")))
 
 
 def _cleanup():

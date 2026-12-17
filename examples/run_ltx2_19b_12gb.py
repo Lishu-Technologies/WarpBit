@@ -62,7 +62,7 @@ class _PrecomputedConnectors(torch.nn.Module):
 def main() -> None:
     ap = argparse.ArgumentParser(description="LTX-2 19B Audio+Video 12GB RTX 3060 Runner via WarpBit-DiT")
     ap.add_argument("--dit-ckpt", required=True, help="WarpBit quantized LTX-2 transformer dir")
-    ap.add_argument("--base-dir", default="/mnt/d/models_dit/LTX-2-19B-Diffusers")
+    ap.add_argument("--base-dir", default=os.environ.get("LTX2_BASE_DIR", "./LTX-2-19B-Diffusers"))
     ap.add_argument("--prompt", default="A cinematic shot of heavy rain pouring onto a glowing neon cyberpunk street at night, a sleek metallic sports car roaring past splashing water across wet asphalt, thunder rumbling in the distance, realistic rain and engine audio, 35mm cinema")
     ap.add_argument("--neg-prompt", default="blurry, distorted, low quality, artifacts, static, mute, noise")
     ap.add_argument("--height", type=int, default=512)
@@ -71,9 +71,9 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--warm-cache-mb", type=float, default=0.0, help="Optional VRAM budget (MB) to warm-cache decoded DiT weights across denoising steps")
-    ap.add_argument("--out-mp4", default="/mnt/d/models_dit/ltx2_19b_warpbit_av.mp4")
-    ap.add_argument("--out-json", default="/mnt/d/models_dit/ltx2_19b_warpbit_av.json")
-    ap.add_argument("--embed-cache", default="/mnt/d/models_dit/cache_ltx2_embeds.pt")
+    ap.add_argument("--out-mp4", default="./output/ltx2_19b_warpbit_av.mp4")
+    ap.add_argument("--out-json", default="./output/ltx2_19b_warpbit_av.json")
+    ap.add_argument("--embed-cache", default="./output/cache_ltx2_embeds.pt")
     args = ap.parse_args()
 
     device = torch.device("cuda")
@@ -95,7 +95,7 @@ def main() -> None:
         neg_mask = cached["neg_mask"]
     else:
         print("[1/4] Encoding text prompt with Gemma-3-12B-IT (low-RAM GPU+SSD offload)...", flush=True)
-        offload_dir = Path("/mnt/d/tmp_offload_gemma")
+        offload_dir = Path(os.environ.get("WARPBIT_OFFLOAD_DIR", "./output/tmp_offload_gemma"))
         offload_dir.mkdir(parents=True, exist_ok=True)
         tokenizer = AutoTokenizer.from_pretrained(str(base / "tokenizer"))
         text_encoder = Gemma3ForConditionalGeneration.from_pretrained(

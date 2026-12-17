@@ -13,8 +13,8 @@ import time
 from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit/tests")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pyarrow.parquet as pq
 import torch
@@ -29,9 +29,9 @@ from warpbit.kernels import get_h4_lib
 from warpbit.v6 import VaultKey
 from warpbit.v6._ext import get_f2v3_ext
 
-CKPT_DIR = Path("/home/ma/v6_verify/Qwen3-Omni-30B-A3B-WarpBit-T1.5")
-WT2_PATH = Path("/home/ma/eval_benchmarks/wikitext-2-raw-v1/test-00000-of-00001.parquet")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/eval_qwen3_omni_30b_t15.json")
+CKPT_DIR = Path(os.environ.get("WARPBIT_CKPT_DIR", "./Qwen3-Omni-30B-A3B-WarpBit-T1.5"))
+WT2_PATH = Path(os.environ.get("WARPBIT_WT2_PARQUET", "./wikitext-2-raw-v1/test-00000-of-00001.parquet"))
+OUT_JSON = Path(os.environ.get("WARPBIT_OUT_JSON", str(Path(__file__).resolve().parents[1] / "output" / "eval_qwen3_omni_30b_t15.json")))
 
 
 class WarpBitV6OmniExperts(nn.Module):

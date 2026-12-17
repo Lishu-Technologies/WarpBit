@@ -19,8 +19,8 @@ import sys
 import time
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit/tests")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import torch
 import torch.nn as nn
@@ -249,7 +249,7 @@ def main():
     }
     inf_1m.close()
 
-    out_p = Path("/mnt/d/antigravity/WarpBit/output/verify_warpinf_qwen4_live.json")
+    out_p = Path(os.environ.get("WARPBIT_OUT_JSON", str(Path(__file__).resolve().parents[1] / "output" / "verify_warpinf_qwen4_live.json")))
     out_p.write_text(json.dumps(out_summary, indent=2), encoding="utf-8")
     print(f"\n=== LIVE QWEN4-35B + WARPINF-F2 PROOF SAVED -> {out_p} ===")
 

@@ -23,8 +23,8 @@ from pathlib import Path
 import numpy as np
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit/tests")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import torch
 import torch.nn as nn
@@ -37,7 +37,7 @@ from triton_fused_gdn import fused_gdn_forward_triton
 
 MAX_SEQ = 1024
 MAX_VERIFY = 5
-OUT_JSON = Path(os.environ.get("QWEN4_OUT_JSON", "/mnt/d/antigravity/WarpBit/output/bench_qwen4_35b_1bit_cudagraph_spec.json"))
+OUT_JSON = Path(os.environ.get("QWEN4_OUT_JSON", str(Path(__file__).resolve().parents[1] / "output" / "bench_qwen4_35b_1bit_cudagraph_spec.json")))
 
 
 class StaticQSAState:
