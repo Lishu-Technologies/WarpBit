@@ -9,12 +9,12 @@
 ### 原生支持消费级 NVIDIA / AMD GPU 与国产异构算力集群
 
 [![CI](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.2-0ea5e9.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.8.0-0ea5e9.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![ModelScope](https://img.shields.io/badge/ModelScope-29_模型权重-6366f1.svg)](https://modelscope.cn/organization/jugan96)
 
-[快速开始](#快速开始) · [平台集成与插件 SDK](docs/INTEGRATIONS.md) · [完整模型库](docs/MODEL_ZOO.md) · [硬件适配矩阵](docs/HARDWARE.md) · [多卡 DP×EP](docs/MULTI_GPU_EP.md) · [原始实测 JSON](results/README.md) · [English](README.md)
+[快速开始](#快速开始) · [v0.8 架构说明](docs/ARCHITECTURE_V8.md) · [平台集成与插件 SDK](docs/INTEGRATIONS.md) · [完整模型库](docs/MODEL_ZOO.md) · [硬件适配矩阵](docs/HARDWARE.md) · [多卡 DP×EP](docs/MULTI_GPU_EP.md) · [原始实测 JSON](results/README.md) · [English](README.md)
 
 </div>
 
@@ -65,6 +65,7 @@ warpbit backends && pytest -v tests/unit
 
 ## 核心技术路线与开源 / 商业分层
 
+- **v0.8 全栈架构（`Rand-Sign H_128` + `ShortChain-16` + 零数据异常列保护，有效 `2.166 / 2.666 b/w`）**：单遍 `Rand-Sign H_128` 旋转、16 步/32 权重独立短链（零跨 lane 依赖、`zero-s0`、逐行 `sc_row`、16 KB SMEM/LDS 常驻），配合独立免 JIT `libwarpbit_v08.so` 零泄漏异常列保护（RTX 3060 实测 2.0b WT2 PPL 降 `-73.65%`，延迟仅增 `+8.33%`，详见 [`docs/ARCHITECTURE_V8.md`](docs/ARCHITECTURE_V8.md)）。
 - **H4-Chirp（有效码率 4.125 b/w）**：零查找表 Tensor Core 算子，全量压缩线性层、Embedding 与 `lm_head`（`csrc/h4_kernels.cu`）。
 - **256S Dual-Pipe（2.00 / 2.50 b/w）**：4 线程/组 SMEM+ALU 双流水线解码器（`csrc/f2_256s_dualpipe.cu`），支持单张 12 GB 显卡零卸载运行 27B–31B 稠密模型。
 - **1024S TCQ & v0.7 极简 2-Bit（v0.6 有效 1.25 / 1.75 / 2.25 b/w；v0.7 有效 ~2.006 b/w）**：单遍 `Rand-Sign H_128` 旋转 + 零 `s0` + 逐行 FP16 尺度，配套开源跨平台多卡 `DP x EP` 算子（`csrc/warpbit_universal_ep.cu`、`warpbit/v7_ep.py`）。

@@ -132,9 +132,10 @@ def test_cli_doctor_json_and_vram_recommendations():
         capture_output=True, text=True, check=True, env=env,
     )
     doc = json.loads(res.stdout)
-    assert doc["warpbit_version"] == "0.7.2"
+    import warpbit
+    assert doc["warpbit_version"] == warpbit.__version__
     assert "active_backend" in doc
-    assert "kernels" in doc and "libwarpbit_ep.so" in doc["kernels"]
+    assert "kernels" in doc and "libwarpbit_ep.so" in doc["kernels"] and "libwarpbit_v08.so" in doc["kernels"]
     assert "recommended_models" in doc
 
 

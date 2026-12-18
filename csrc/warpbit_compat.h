@@ -78,9 +78,9 @@
 #endif
 
 // -----------------------------------------------------------------------------
-// BF16 Portable Types & Conversions (NVIDIA __nv_bfloat16 <-> AMD hip_bfloat16)
+// BF16 Portable Types & Conversions (NVIDIA sm_80+ HW <-> sm_70/75 & AMD HIP SW)
 // -----------------------------------------------------------------------------
-#if WARPBIT_HIP
+#if WARPBIT_HIP || (defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800)
   struct __align__(4) wb_bf16x2 {
       unsigned short lo;
       unsigned short hi;

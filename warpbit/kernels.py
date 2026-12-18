@@ -12,6 +12,7 @@ _LIB_T25_1024S = None
 _LIB_F2_256S = None
 _LIB_ZC = None
 _LIB_INFKV = None
+_LIB_V08 = None
 
 
 def find_lib_dir() -> Path:
@@ -95,6 +96,25 @@ def get_h4_lib() -> ctypes.CDLL:
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
                 ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
             ]
+        if hasattr(lib, "launch_gqa_decode_b1_bf16"):
+            for sym in ("launch_gqa_decode_b1_bf16", "launch_gqa_decode_b1_fp16"):
+                getattr(lib, sym).argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                    ctypes.c_float, ctypes.c_void_p,
+                ]
+        if hasattr(lib, "launch_rmsnorm_fp16"):
+            lib.launch_rmsnorm_fp16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+            ]
+            lib.launch_residual_rmsnorm_fp16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+            ]
+            lib.launch_swiglu_fp16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+            ]
+            lib.launch_qkv_bias_rope_kv_write_fp16.argtypes = [
+                ctypes.c_void_p] * 8 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
         _LIB_H4 = lib
     return _LIB_H4
 
@@ -174,6 +194,17 @@ def get_f2_256s_lib() -> ctypes.CDLL:
         lib.launch_pack_256s_2p5.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         lib.launch_decode_256s_2p5_rows.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
         lib.launch_f2_256s_2p5_b1.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+        if hasattr(lib, "launch_f2_256s_2p5_moe_b1"):
+            lib.launch_f2_256s_2p5_moe_b1.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 5 + [ctypes.c_void_p]
+            lib.launch_f2_moe_act_pad_fp16.argtypes = [ctypes.c_void_p] * 2 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+            lib.launch_f2_moe_weighted_reduce.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+        if hasattr(lib, "launch_viterbi_256s_2b_sc16"):
+            lib.launch_viterbi_256s_2b_sc16.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_void_p]
+            lib.launch_viterbi_256s_2p5_sc16.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_void_p]
+            lib.launch_decode_256s_2b_sc16_rows.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
+            lib.launch_decode_256s_2p5_sc16_rows.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
+            lib.launch_f2_256s_2b_sc16_b1.argtypes = [ctypes.c_void_p] * 5 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+            lib.launch_f2_256s_2p5_sc16_b1.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
         _LIB_F2_256S = lib
     return _LIB_F2_256S
 
@@ -231,3 +262,29 @@ def get_infkv_lib() -> ctypes.CDLL:
         ]
         _LIB_INFKV = lib
     return _LIB_INFKV
+
+
+def get_v08_lib() -> ctypes.CDLL:
+    """Load the WarpBit v0.8 Zero-Data Outlier Guard fused residual CUDA/HIP library."""
+    global _LIB_V08
+    if _LIB_V08 is None:
+        p = os.environ.get("WARPBIT_V08_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_v08.so", "libv08_outlier_guard.so")
+        lib = ctypes.CDLL(str(so_path))
+        if hasattr(lib, "launch_v08_copy_and_mask_u16"):
+            lib.launch_v08_copy_and_mask_u16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
+        for sym in ("launch_v08_outlier_residual_fp16", "launch_v08_outlier_residual_bf16"):
+            getattr(lib, sym).argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
+        for sym in ("launch_v08_moe_outlier_residual_fp16", "launch_v08_moe_outlier_residual_bf16"):
+            getattr(lib, sym).argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
+        _LIB_V08 = lib
+    return _LIB_V08

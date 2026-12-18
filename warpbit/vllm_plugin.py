@@ -18,7 +18,7 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
-from warpbit.kernels import get_f2_256s_lib, get_h4_lib, get_t25_1024s_lib, get_t25_lib, get_zc_lib
+from warpbit.kernels import get_f2_256s_lib, get_h4_lib, get_t25_1024s_lib, get_t25_lib, get_v08_lib, get_zc_lib
 
 _PATCHED = False
 _TMP_BUF_H4 = None
@@ -56,7 +56,7 @@ def detect_checkpoint_format(model_dir: str | Path) -> str | None:
     ):
         try:
             meta = json.loads((p / "warpbit_v6_meta.json").read_text(encoding="utf-8"))
-            if meta.get("format") == "warpbit_v6_256s_dualpipe":
+            if meta.get("format") in ("warpbit_v6_256s_dualpipe", "warpbit_v8_outlier_guard", "warpbit_v8_shortchain16"):
                 return "v6_256s"
         except Exception:
             pass
@@ -339,12 +339,13 @@ class WarpBitT25_1024SLinearMethod:
 
 
 class WarpBitH4LmHeadMethod:
-    """4.125-bit H4-G128 Tensor Core operator for large-vocab lm_head (FWHT-128 or v0.6 F2-Chirp)."""
+    """4.125-bit H4-G128 Tensor Core operator for large-vocab lm_head (FWHT-128, F2-Chirp, or v0.7/v0.8 Rand-Sign H_128)."""
 
-    def __init__(self, rows: int, k: int, use_f2_chirp: bool = False):
+    def __init__(self, rows: int, k: int, use_f2_chirp: bool = False, use_randh128: bool = False):
         self.rows = rows
         self.k = k
         self.use_f2_chirp = bool(use_f2_chirp)
+        self.use_randh128 = bool(use_randh128)
 
     def apply(self, layer, x: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
         lh = get_h4_lib()
@@ -358,7 +359,10 @@ class WarpBitH4LmHeadMethod:
         m = int(x2d.size(0))
         stream = torch.cuda.current_stream().cuda_stream
 
-        if self.use_f2_chirp:
+        if self.use_randh128:
+            x_h = torch.empty_like(x2d)
+            lh.launch_h4_randh128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
+        elif self.use_f2_chirp:
             if hasattr(lh, "launch_h4_f2chirp128_fp16"):
                 x_h = torch.empty_like(x2d)
                 lh.launch_h4_f2chirp128_fp16(x2d.data_ptr(), x_h.data_ptr(), m, self.k, stream)
@@ -500,7 +504,7 @@ def _zc_embed_fp16_fake(
 @torch.library.custom_op(
     "warpbit::f2_256s_linear",
     mutates_args=(),
-    schema="(Tensor x, Tensor dp_q4, Tensor dp_s, Tensor? dp_q1, Tensor? bias, int rows, int k, bool is_2p5, int sp, int ratio) -> Tensor",
+    schema="(Tensor x, Tensor dp_q4, Tensor dp_s, Tensor? dp_q1, Tensor? bias, Tensor? v08_wsal, Tensor? v08_cidx, int rows, int k, bool is_2p5, bool is_sc16, bool use_randh128, int sp, int ratio) -> Tensor",
 )
 def _f2_256s_linear_op(
     x: torch.Tensor,
@@ -508,9 +512,13 @@ def _f2_256s_linear_op(
     dp_s: torch.Tensor,
     dp_q1: torch.Tensor | None,
     bias: torch.Tensor | None,
+    v08_wsal: torch.Tensor | None,
+    v08_cidx: torch.Tensor | None,
     rows: int,
     k: int,
     is_2p5: bool,
+    is_sc16: bool,
+    use_randh128: bool,
     sp: int,
     ratio: int,
 ) -> torch.Tensor:
@@ -527,12 +535,36 @@ def _f2_256s_linear_op(
     m = int(x2d.size(0))
     stream = torch.cuda.current_stream().cuda_stream
 
+    has_v08 = v08_wsal is not None and v08_cidx is not None and v08_cidx.numel() > 0
     x_rot = torch.empty_like(x2d)
-    lh.launch_h4_f2chirp128_fp16(x2d.data_ptr(), x_rot.data_ptr(), m, k, stream)
+    x_in_rot = x2d
+    if has_v08:
+        lv8 = get_v08_lib()
+        x_in_rot = torch.empty_like(x2d)
+        lv8.launch_v08_copy_and_mask_u16(
+            x_in_rot.data_ptr(), x2d.data_ptr(), v08_cidx.data_ptr(), m, k, int(v08_cidx.numel()), stream
+        )
+    if use_randh128:
+        lh.launch_h4_randh128_fp16(x_in_rot.data_ptr(), x_rot.data_ptr(), m, k, stream)
+    else:
+        lh.launch_h4_f2chirp128_fp16(x_in_rot.data_ptr(), x_rot.data_ptr(), m, k, stream)
 
     if m == 1:
         y = torch.empty((1, rows), device=x.device, dtype=torch.float16)
-        if is_2p5 and dp_q1 is not None:
+        if is_sc16:
+            if is_2p5 and dp_q1 is not None:
+                ld.launch_f2_256s_2p5_sc16_b1(
+                    dp_q4.data_ptr(), dp_q1.data_ptr(), dp_s.data_ptr(),
+                    x_rot.data_ptr(), y.data_ptr(), tmp_buf.data_ptr(),
+                    rows, k, sp, ratio, stream,
+                )
+            else:
+                ld.launch_f2_256s_2b_sc16_b1(
+                    dp_q4.data_ptr(), dp_s.data_ptr(),
+                    x_rot.data_ptr(), y.data_ptr(), tmp_buf.data_ptr(),
+                    rows, k, sp, ratio, stream,
+                )
+        elif is_2p5 and dp_q1 is not None:
             ld.launch_f2_256s_2p5_b1(
                 dp_q4.data_ptr(), dp_q1.data_ptr(), dp_s.data_ptr(),
                 x_rot.data_ptr(), y.data_ptr(), tmp_buf.data_ptr(),
@@ -546,35 +578,36 @@ def _f2_256s_linear_op(
             )
     else:
         max_chunk = (prefill_buf.numel() // k) & ~15
+
+        def _dec_rows(w_ptr: int, r0: int, rc: int):
+            if is_sc16:
+                if is_2p5 and dp_q1 is not None:
+                    ld.launch_decode_256s_2p5_sc16_rows(dp_q4.data_ptr(), dp_q1.data_ptr(), dp_s.data_ptr(), w_ptr, r0, rc, k, stream)
+                else:
+                    ld.launch_decode_256s_2b_sc16_rows(dp_q4.data_ptr(), dp_s.data_ptr(), w_ptr, r0, rc, k, stream)
+            elif is_2p5 and dp_q1 is not None:
+                ld.launch_decode_256s_2p5_rows(dp_q4.data_ptr(), dp_q1.data_ptr(), dp_s.data_ptr(), w_ptr, r0, rc, k, stream)
+            else:
+                ld.launch_decode_256s_2b_rows(dp_q4.data_ptr(), dp_s.data_ptr(), w_ptr, r0, rc, k, stream)
+
         if rows <= max_chunk:
             w_fp16 = prefill_buf[: rows * k].view(rows, k)
-            if is_2p5 and dp_q1 is not None:
-                ld.launch_decode_256s_2p5_rows(
-                    dp_q4.data_ptr(), dp_q1.data_ptr(), dp_s.data_ptr(),
-                    w_fp16.data_ptr(), 0, rows, k, stream,
-                )
-            else:
-                ld.launch_decode_256s_2b_rows(
-                    dp_q4.data_ptr(), dp_s.data_ptr(),
-                    w_fp16.data_ptr(), 0, rows, k, stream,
-                )
+            _dec_rows(w_fp16.data_ptr(), 0, rows)
             y = F.linear(x_rot, w_fp16)
         else:
             y = torch.empty((m, rows), device=x.device, dtype=torch.float16)
             for r0 in range(0, rows, max_chunk):
                 rc = min(max_chunk, rows - r0)
                 w_fp16 = prefill_buf[: rc * k].view(rc, k)
-                if is_2p5 and dp_q1 is not None:
-                    ld.launch_decode_256s_2p5_rows(
-                        dp_q4.data_ptr(), dp_q1.data_ptr(), dp_s.data_ptr(),
-                        w_fp16.data_ptr(), r0, rc, k, stream,
-                    )
-                else:
-                    ld.launch_decode_256s_2b_rows(
-                        dp_q4.data_ptr(), dp_s.data_ptr(),
-                        w_fp16.data_ptr(), r0, rc, k, stream,
-                    )
+                _dec_rows(w_fp16.data_ptr(), r0, rc)
                 torch.matmul(x_rot, w_fp16.t(), out=y[:, r0 : r0 + rc])
+
+    if has_v08:
+        lv8 = get_v08_lib()
+        lv8.launch_v08_outlier_residual_fp16(
+            y.data_ptr(), x2d.data_ptr(), v08_wsal.data_ptr(), v08_cidx.data_ptr(),
+            m, rows, k, int(v08_cidx.numel()), stream,
+        )
 
     if bias is not None:
         y = y + bias.to(torch.float16)
@@ -589,9 +622,13 @@ def _f2_256s_linear_fake(
     dp_s: torch.Tensor,
     dp_q1: torch.Tensor | None,
     bias: torch.Tensor | None,
+    v08_wsal: torch.Tensor | None,
+    v08_cidx: torch.Tensor | None,
     rows: int,
     k: int,
     is_2p5: bool,
+    is_sc16: bool,
+    use_randh128: bool,
     sp: int,
     ratio: int,
 ) -> torch.Tensor:
@@ -599,20 +636,32 @@ def _f2_256s_linear_fake(
 
 
 class WarpBit256SDualPipeLinearMethod:
-    """WarpBit v0.6 384B-Keyed 256-State Dual-Pipeline (2.00b 16KB SMEM & 2.50b 32KB SMEM) CUDA operator."""
+    """WarpBit v0.6/v0.8 256-State Dual-Pipeline & ShortChain-16 + Zero-Data Outlier Guard operator."""
 
-    def __init__(self, rows: int, k: int, bits_float: float = 2.5, kv_dup_rows: int = 0):
+    def __init__(
+        self,
+        rows: int,
+        k: int,
+        bits_float: float = 2.5,
+        kv_dup_rows: int = 0,
+        is_sc16: bool = False,
+        use_randh128: bool = False,
+    ):
         self.rows = rows
         self.k = k
         self.is_2p5 = bits_float >= 2.25
+        self.is_sc16 = bool(is_sc16)
+        self.use_randh128 = bool(use_randh128)
         self.kv_dup_rows = int(kv_dup_rows)
         self.sp, self.ratio = _choose_256s_cfg(rows, k, self.is_2p5)
 
     def apply(self, layer, x: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
         dp_q1 = getattr(layer, "dp_q1", None) if self.is_2p5 else None
+        v08_wsal = getattr(layer, "v08_wsal", None)
+        v08_cidx = getattr(layer, "v08_cidx", None)
         out = _f2_256s_linear_op(
-            x, layer.dp_q4, layer.dp_s, dp_q1, bias,
-            self.rows, self.k, self.is_2p5, self.sp, self.ratio,
+            x, layer.dp_q4, layer.dp_s, dp_q1, bias, v08_wsal, v08_cidx,
+            self.rows, self.k, self.is_2p5, self.is_sc16, self.use_randh128, self.sp, self.ratio,
         )
         if self.kv_dup_rows > 0:
             return torch.cat([out, out[..., -self.kv_dup_rows:]], dim=-1)
@@ -1131,7 +1180,9 @@ def _load_v6_f2_model(loader, vllm_config, model_config, prefix: str, v6dir: Pat
             del lm.lm_head._parameters["weight"]
         lm.lm_head.register_buffer("h4_qt", qt, persistent=False)
         lm.lm_head.register_buffer("h4_s", sf, persistent=False)
-        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(int(sf.size(0)), int(sf.size(1)) * 128, use_f2_chirp=lm_head_chirp)
+        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(
+            int(sf.size(0)), int(sf.size(1)) * 128, use_f2_chirp=lm_head_chirp, use_randh128=lm_head_randh
+        )
         for k in f.keys():
             if k.startswith("raw::"):
                 small_weights.append((k[len("raw::"):], f.get_tensor(k).to(model_config.dtype)))
@@ -1217,6 +1268,8 @@ def _load_v6_256s_model(loader, vllm_config, model_config, prefix: str, v6dir: P
 
     meta = json.loads((v6dir / "warpbit_v6_meta.json").read_text(encoding="utf-8"))
     bits_float = float(meta.get("payload_bits", meta.get("bits_float", 2.5)))
+    use_randh128 = meta.get("rotation", "f2_chirp") == "rand_sign_h128"
+    lm_head_randh = meta.get("lm_head_rotation", "f2_chirp") == "rand_sign_h128"
     lm_head_chirp = meta.get("lm_head_rotation", "f2_chirp") == "f2_chirp"
 
     with _default_dtype(model_config.dtype):
@@ -1256,32 +1309,78 @@ def _load_v6_256s_model(loader, vllm_config, model_config, prefix: str, v6dir: P
             del lm.lm_head._parameters["weight"]
         lm.lm_head.register_buffer("h4_qt", qt, persistent=False)
         lm.lm_head.register_buffer("h4_s", sf, persistent=False)
-        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(int(sf.size(0)), int(sf.size(1)) * 128, use_f2_chirp=lm_head_chirp)
+        lm.lm_head.quant_method = WarpBitH4LmHeadMethod(
+            int(sf.size(0)), int(sf.size(1)) * 128, use_f2_chirp=lm_head_chirp, use_randh128=lm_head_randh
+        )
         for k in f.keys():
             if k.startswith("raw::"):
                 small_weights.append((k[len("raw::"):], f.get_tensor(k).to(model_config.dtype)))
 
     extra_bf16 = v6dir / "extra_bf16.safetensors"
     if extra_bf16.exists():
+        has_visual = getattr(model, "visual", None) is not None
         with safe_open(extra_bf16, framework="pt", device="cpu") as f:
             for k in f.keys():
+                if (k.startswith("visual.") or k.startswith("vision_tower.")) and not has_visual:
+                    continue
                 t = f.get_tensor(k)
                 if t.dtype != torch.float32:
                     t = t.to(model_config.dtype)
                 small_weights.append((k, t))
 
-    # 3. Decoder layers in 256S-Native Dual-Pipeline (2.00b or 2.50b)
-    def _set_256s_buffers(mod, q4: torch.Tensor, sc: torch.Tensor, q1: torch.Tensor | None, kv_dup_rows: int = 0):
-        rows, groups = int(sc.size(0)), int(sc.size(1))
+    # 3. Decoder layers in 256S-Native Dual-Pipeline (2.00b / 2.50b) + Optional v0.8 Outlier Guard
+    v08_attached_count = 0
+
+    def _set_256s_buffers(
+        mod,
+        q4: torch.Tensor,
+        sc: torch.Tensor,
+        q1: torch.Tensor | None,
+        kv_dup_rows: int = 0,
+        v08_wsal: torch.Tensor | None = None,
+        v08_cidx: torch.Tensor | None = None,
+        is_sc16: bool = False,
+    ):
+        nonlocal v08_attached_count
+        rows = int(sc.size(0))
+        k_in = int(q4.size(1)) * 256 if is_sc16 else int(sc.size(1)) * 128
         if hasattr(mod, "weight"):
             del mod._parameters["weight"]
         mod.register_buffer("dp_q4", q4, persistent=False)
         mod.register_buffer("dp_s", sc, persistent=False)
         if q1 is not None:
             mod.register_buffer("dp_q1", q1, persistent=False)
+        if v08_wsal is not None and v08_cidx is not None and v08_cidx.numel() > 0:
+            mod.register_buffer("v08_wsal", v08_wsal.to(device=target_device, dtype=torch.float16).contiguous(), persistent=False)
+            mod.register_buffer("v08_cidx", v08_cidx.to(device=target_device, dtype=torch.int32).contiguous(), persistent=False)
+            v08_attached_count += 1
         mod.quant_method = WarpBit256SDualPipeLinearMethod(
-            rows, groups * 128, bits_float=2.5 if q1 is not None else 2.0, kv_dup_rows=kv_dup_rows
+            rows, k_in, bits_float=2.5 if q1 is not None else 2.0,
+            kv_dup_rows=kv_dup_rows, is_sc16=is_sc16, use_randh128=use_randh128,
         )
+
+    def _get_v08_pair(f_obj, keys_set: set[str], key_prefix: str):
+        if f"{key_prefix}.v08_wsal" in keys_set and f"{key_prefix}.v08_cidx" in keys_set:
+            return f_obj.get_tensor(f"{key_prefix}.v08_wsal"), f_obj.get_tensor(f"{key_prefix}.v08_cidx")
+        return None, None
+
+    def _merge_v08_pairs(pairs: list[tuple[torch.Tensor | None, torch.Tensor | None]], row_counts: list[int]):
+        if not any(ws is not None for ws, _ in pairs):
+            return None, None
+        valid_c = [ci for _, ci in pairs if ci is not None and ci.numel() > 0]
+        if not valid_c:
+            return None, None
+        union_c = torch.unique(torch.cat([c.to(torch.int32) for c in valid_c], dim=0), sorted=True)
+        k_u = int(union_c.numel())
+        tot_rows = sum(row_counts)
+        ws_merged = torch.zeros((tot_rows, k_u), dtype=torch.float16)
+        r_off = 0
+        for (ws, ci), rc in zip(pairs, row_counts):
+            if ws is not None and ci is not None and ci.numel() > 0:
+                pos = torch.searchsorted(union_c, ci.to(torch.int32))
+                ws_merged[r_off : r_off + rc, pos] = ws.to(torch.float16)
+            r_off += rc
+        return ws_merged, union_c
 
     def _set_h4_buffers(mod, qt: torch.Tensor, sc: torch.Tensor):
         rows, groups = int(sc.size(0)), int(sc.size(1))
@@ -1294,25 +1393,30 @@ def _load_v6_256s_model(loader, vllm_config, model_config, prefix: str, v6dir: P
     def _get_256s_triple(f_obj, keys_set: set[str], key_prefix: str):
         if f"{key_prefix}.dp_q4" in keys_set:
             q4 = f_obj.get_tensor(f"{key_prefix}.dp_q4")
-            sc = f_obj.get_tensor(f"{key_prefix}.dp_s")
+            is_sc16 = f"{key_prefix}.sc16_s" in keys_set
+            sc = f_obj.get_tensor(f"{key_prefix}.sc16_s") if is_sc16 else f_obj.get_tensor(f"{key_prefix}.dp_s")
             q1 = f_obj.get_tensor(f"{key_prefix}.dp_q1") if f"{key_prefix}.dp_q1" in keys_set else None
-            return q4, sc, q1
+            return q4, sc, q1, is_sc16
         if f"{key_prefix}.q4" in keys_set:
             q4 = f_obj.get_tensor(f"{key_prefix}.q4")
             sc = f_obj.get_tensor(f"{key_prefix}.scales")
             q1 = f_obj.get_tensor(f"{key_prefix}.q1") if f"{key_prefix}.q1" in keys_set else None
-            return q4, sc, q1
+            return q4, sc, q1, False
         return None
 
     def attach_256s(mod, f_obj, keys_set: set[str], key_prefix: str):
         tri = _get_256s_triple(f_obj, keys_set, key_prefix)
         if tri is not None:
-            q4, sc, q1 = tri
+            q4, sc, q1, is_sc16 = tri
+            ws, ci = _get_v08_pair(f_obj, keys_set, key_prefix)
             _set_256s_buffers(
                 mod,
                 q4.to(target_device, non_blocking=True),
                 sc.to(target_device, non_blocking=True),
                 q1.to(target_device, non_blocking=True) if q1 is not None else None,
+                v08_wsal=ws,
+                v08_cidx=ci,
+                is_sc16=is_sc16,
             )
             return True
         if f"{key_prefix}.h4_qt" in keys_set:
@@ -1328,9 +1432,12 @@ def _load_v6_256s_model(loader, vllm_config, model_config, prefix: str, v6dir: P
             q4 = torch.cat([t[0] for t in tris], dim=0).contiguous().to(target_device, non_blocking=True)
             sc = torch.cat([t[1] for t in tris], dim=0).contiguous().to(target_device, non_blocking=True)
             has_q1 = all(t[2] is not None for t in tris)
+            is_sc16 = all(t[3] for t in tris)
             q1 = torch.cat([t[2] for t in tris], dim=0).contiguous().to(target_device, non_blocking=True) if has_q1 else None
             kv_dup = int(tris[-1][1].size(0)) if kv_dup_last else 0
-            _set_256s_buffers(mod, q4, sc, q1, kv_dup_rows=kv_dup)
+            v08_pairs = [_get_v08_pair(f_obj, keys_set, p) for p in prefixes]
+            ws, ci = _merge_v08_pairs(v08_pairs, [int(t[1].size(0)) for t in tris])
+            _set_256s_buffers(mod, q4, sc, q1, kv_dup_rows=kv_dup, v08_wsal=ws, v08_cidx=ci, is_sc16=is_sc16)
             return True
         if all(f"{p}.h4_qt" in keys_set for p in prefixes):
             qt = torch.cat([f_obj.get_tensor(f"{p}.h4_qt") for p in prefixes], dim=0).contiguous().to(target_device, non_blocking=True)
@@ -1408,8 +1515,10 @@ def _load_v6_256s_model(loader, vllm_config, model_config, prefix: str, v6dir: P
     torch.cuda.synchronize()
     torch.cuda.empty_cache()
     alloc_gb = torch.cuda.memory_allocated(target_device) / (1024 ** 3)
+    v08_tag = f" + v0.8 Outlier Guard ({v08_attached_count} projs)" if v08_attached_count > 0 else ""
     print(
-        f"[WarpBit v0.6 256S Dual-Pipeline ({bits_float:.2f}b)] Loaded 384B-Vault model from {v6dir.name} "
+        f"[WarpBit {'v0.8' if v08_attached_count > 0 else 'v0.6'} 256S Dual-Pipeline ({bits_float:.2f}b){v08_tag}] "
+        f"Loaded 384B-Vault model from {v6dir.name} "
         f"in {time.perf_counter() - t0:.2f}s | GPU weights={alloc_gb:.2f} GiB (embed=0.00 GiB Zero-Copy!)",
         flush=True,
     )

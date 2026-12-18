@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpbit"
-version = "0.7.2"
-description = "WarpBit v0.7: Data-free 1.25–4.125-bit CUDA, AMD ROCm/HIP & Triton inference kernels for LLMs, Multi-GPU DPxEP MoEs, and Video/Image DiTs."
+version = "0.8.0"
+description = "WarpBit v0.8: Data-free 1.25–4.125-bit CUDA, AMD ROCm/HIP & Triton inference kernels with Zero-Data Outlier Guard, Multi-GPU DPxEP MoEs, and Video/Image DiTs."
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"

@@ -25,6 +25,7 @@ _KERNEL_LIBS = (
     "libwarpbit_256s.so",
     "libwarpbit_infkv.so",
     "libwarpbit_ep.so",
+    "libwarpbit_v08.so",
 )
 
 _NATIVE_SOURCES = (
@@ -32,6 +33,7 @@ _NATIVE_SOURCES = (
     "polyglot_f2_kernels.cu",
     "warpinf_f2_kv.cu",
     "warpbit_universal_ep.cu",
+    "v08_outlier_guard.cu",
 )
 
 

@@ -1,0 +1,176 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3060",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "corpus": "wikitext-2-raw-v1_test",
+  "eval_tokens": 8192,
+  "fp16_ref_ppl": 14.7546,
+  "v07_meta": {
+    "format": "warpbit_v8_shortchain16",
+    "version": "0.8.0",
+    "source_model": "./_v08_e2e_test/Qwen2.5-1.5B-Instruct",
+    "rotation": "rand_sign_h128",
+    "lm_head_rotation": "rand_sign_h128",
+    "short_chain": 16,
+    "zero_s0": true,
+    "per_row_scale": true,
+    "payload_bits": 2.0,
+    "v08_outlier_guard": {
+      "enabled": false,
+      "method": "zero_data_rmsnorm_inv_col_norm",
+      "salient_frac": 0.0,
+      "salient_overhead_bw": 0.0
+    },
+    "protect_first_layers_h4": 0,
+    "scale_overhead_bw": 0.0079,
+    "effective_body_bits_per_weight": 2.0079,
+    "weighted_sqnr_db": 10.332,
+    "lm_head_sqnr_db": 19.897,
+    "embed_sqnr_db": 19.546,
+    "total_safetensors_mib": 543.44,
+    "elapsed_s": 23.16
+  },
+  "v08_meta": {
+    "format": "warpbit_v8_shortchain16",
+    "version": "0.8.0",
+    "source_model": "./_v08_e2e_test/Qwen2.5-1.5B-Instruct",
+    "rotation": "rand_sign_h128",
+    "lm_head_rotation": "rand_sign_h128",
+    "short_chain": 16,
+    "zero_s0": true,
+    "per_row_scale": true,
+    "payload_bits": 2.0,
+    "v08_outlier_guard": {
+      "enabled": true,
+      "method": "zero_data_rmsnorm_inv_col_norm",
+      "salient_frac": 0.01,
+      "salient_overhead_bw": 0.1577
+    },
+    "protect_first_layers_h4": 0,
+    "scale_overhead_bw": 0.0079,
+    "effective_body_bits_per_weight": 2.1655,
+    "weighted_sqnr_db": 10.355,
+    "lm_head_sqnr_db": 19.897,
+    "embed_sqnr_db": 19.546,
+    "total_safetensors_mib": 568.09,
+    "elapsed_s": 22.34
+  },
+  "v08_25_meta": {
+    "format": "warpbit_v8_shortchain16",
+    "version": "0.8.0",
+    "source_model": "./_v08_e2e_test/Qwen2.5-1.5B-Instruct",
+    "rotation": "rand_sign_h128",
+    "lm_head_rotation": "rand_sign_h128",
+    "short_chain": 16,
+    "zero_s0": true,
+    "per_row_scale": true,
+    "payload_bits": 2.5,
+    "v08_outlier_guard": {
+      "enabled": true,
+      "method": "zero_data_rmsnorm_inv_col_norm",
+      "salient_frac": 0.01,
+      "salient_overhead_bw": 0.1577
+    },
+    "protect_first_layers_h4": 0,
+    "scale_overhead_bw": 0.0079,
+    "effective_body_bits_per_weight": 2.6655,
+    "weighted_sqnr_db": 13.22,
+    "lm_head_sqnr_db": 19.897,
+    "embed_sqnr_db": 19.546,
+    "total_safetensors_mib": 646.19,
+    "elapsed_s": 31.65
+  },
+  "v07_eval": {
+    "label": "v0.7_Pure_2.00b",
+    "ckpt_dir": "./_v08_e2e_test/qwen25_1p5b_v07_2b",
+    "v08_projs_attached": 0,
+    "load_s": 2.61,
+    "vram_gib": 0.494,
+    "ppl": 523.0733,
+    "pure_graph_ms": 5.414,
+    "pure_graph_tok_per_sec": 184.7,
+    "avg_decode_tok_per_sec": 197.11,
+    "generations": [
+      {
+        "prompt": "Explain in 3 concise bullet points why outlier channels hurt 2-bit LLM quantization.",
+        "tokens": 160,
+        "decode_tok_per_sec": 195.86,
+        "output": "I can assist you in making the points out why it is difficult to understand how to work.  ,  2 bit LMS,    2 bit LMS,"
+      },
+      {
+        "prompt": "请用简明清晰的语言解释：为什么高钾血症会导致致命性心律失常？",
+        "tokens": 160,
+        "decode_tok_per_sec": 198.35,
+        "output": "**"
+      }
+    ]
+  },
+  "v08_eval": {
+    "label": "v0.8_2.00b_OutlierGuard_1pct",
+    "ckpt_dir": "./_v08_e2e_test/qwen25_1p5b_v08_2b",
+    "v08_projs_attached": 112,
+    "load_s": 2.77,
+    "vram_gib": 0.518,
+    "ppl": 137.805,
+    "pure_graph_ms": 5.865,
+    "pure_graph_tok_per_sec": 170.49,
+    "avg_decode_tok_per_sec": 176.13,
+    "generations": [
+      {
+        "prompt": "Explain in 3 concise bullet points why outlier channels hurt 2-bit LLM quantization.",
+        "tokens": 160,
+        "decode_tok_per_sec": 178.04,
+        "output": "Outliers in data can significantly impact the accuracy of models trained with quantized data. When dealing with such data, it is not advisable to use any model that can be used for model training with quantized data. The most significant issue with this data is its outlier. Outliers in data can significantly impact the accuracy of model training with quantized data. Outliers in data can significantly impact the accuracy of model training with quantized data. Outliers in data can significantly impact the accuracy of model training with quantized data. Outliers in data can significantly impact the accuracy of model training with quantized data. Outliers in data can significantly impact the accuracy of model training with quantized data. Outliers in data can significantly impact the accuracy of model training with quantized data. Outliers in data"
+      },
+      {
+        "prompt": "请用简明清晰的语言解释：为什么高钾血症会导致致命性心律失常？",
+        "tokens": 160,
+        "decode_tok_per_sec": 174.21,
+        "output": "在高钾血症的情况下，心脏的电系统需要使用大量的电能量。当心脏在工作时，如果它在工作时，它会更长时间地工作，这可以导致心脏在工作时发生心脏病。这个心脏在工作时发生心脏病是由于心脏在工作时发生心脏病的原因。这个心脏在工作时发生心脏病的原因是心脏在工作时发生心脏病的原因。这个心脏在工作时发生心脏病的原因是心脏在工作时发生心脏病的原因。这个心脏在工作时发生心脏病的原因是心脏在工作时发生心脏病的原因。这个心脏在工作时发生心脏病的原因是心脏在工作时发生心脏病的原因。心脏在工作时发生心脏病的原因是心脏在工作时发生心脏病的原因。心脏在工作时发生心脏病的原因是心脏在工作时发生"
+      }
+    ]
+  },
+  "v08_25_eval": {
+    "label": "v0.8_2.50b_OutlierGuard_1pct",
+    "ckpt_dir": "./_v08_e2e_test/qwen25_1p5b_v08_2p5b",
+    "v08_projs_attached": 112,
+    "load_s": 3.14,
+    "vram_gib": 0.595,
+    "ppl": 28.2268,
+    "pure_graph_ms": 6.287,
+    "pure_graph_tok_per_sec": 159.05,
+    "avg_decode_tok_per_sec": 178.55,
+    "generations": [
+      {
+        "prompt": "Explain in 3 concise bullet points why outlier channels hurt 2-bit LLM quantization.",
+        "tokens": 44,
+        "decode_tok_per_sec": 182.49,
+        "output": "- Outlier channels introduce noise that disrupts the model's normal operation.\n- Quantization errors from outlier channels can lead to inaccurate representations.\n- The quantization process may cause significant deviations in the model's values."
+      },
+      {
+        "prompt": "请用简明清晰的语言解释：为什么高钾血症会导致致命性心律失常？",
+        "tokens": 160,
+        "decode_tok_per_sec": 174.62,
+        "output": "高钾血症（高钾水平）会导致致命性心律失常的主要原因在于：\n\n1. **钾离子的调节作用**：钾离子是维持细胞正常功能的关键元素。在正常情况下，钾离子通过维持细胞内的pH值来维持细胞内的酸碱平衡。当钾离子水平过高时，细胞内的pH值升高，导致细胞内环境不稳定，从而影响细胞的功能。\n\n2. **细胞内钾离子的排泄**：在正常情况下，细胞内的钾离子通过肾脏排出体外。当钾离子水平过高时，肾脏会排泄更多的钾离子，导致体内钾离子浓度下降。这种排泄过程可能导致体内钾离子浓度下降，引起心律失常（如心律失常、心肌病"
+      }
+    ]
+  },
+  "vllm_v08_dropin": {
+    "passed": true,
+    "v08_loaded_log": true,
+    "line": "VLLM_V08_PASS::96::46.95::高钾血症是指血液中钾的含量过高，导致血液中的钾浓度超过正常范围。高钾血症可能会引起一系列的生理反应，如心率变慢、心肌收缩能力下降等。在极端情况下，高钾血症可能导致心脏骤停。高钾血症常见于长期使用利尿剂、使用利尿剂治疗心脏病、使用利尿剂治疗心脏病、使用利尿剂治疗心脏病、使用利尿剂治疗"
+  },
+  "summary": {
+    "fp16_ref_ppl": 14.7546,
+    "v07_2b_ppl": 523.0733,
+    "v08_2b_ppl": 137.805,
+    "v08_2b_ppl_reduction_pct": 73.65,
+    "v08_2p5b_ppl": 28.2268,
+    "v07_2b_bw": 2.0079,
+    "v08_2b_bw": 2.1655,
+    "v08_2p5b_bw": 2.6655,
+    "v07_2b_graph_tps": 184.7,
+    "v08_2b_graph_tps": 170.49,
+    "v08_2p5b_graph_tps": 159.05,
+    "v08_2b_graph_latency_overhead_pct": 8.33
+  }
+}

@@ -9,12 +9,12 @@
 ### on consumer NVIDIA / AMD GPUs and domestic accelerators
 
 [![CI](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.2-0ea5e9.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.8.0-0ea5e9.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
 [![HuggingFace](https://img.shields.io/badge/HuggingFace-29_Checkpoints-f59e0b.svg)](https://huggingface.co/Jugan1996)
 
-[Quick Start](#quick-start) · [Integrations & Plugin SDK](docs/INTEGRATIONS.md) · [Model Zoo](docs/MODEL_ZOO.md) · [Hardware Matrix](docs/HARDWARE.md) · [Multi-GPU DPxEP](docs/MULTI_GPU_EP.md) · [Benchmarks](results/README.md) · [中文](README_zh.md)
+[Quick Start](#quick-start) · [v0.8 Architecture](docs/ARCHITECTURE_V8.md) · [Integrations & Plugin SDK](docs/INTEGRATIONS.md) · [Model Zoo](docs/MODEL_ZOO.md) · [Hardware Matrix](docs/HARDWARE.md) · [Multi-GPU DPxEP](docs/MULTI_GPU_EP.md) · [Benchmarks](results/README.md) · [中文](README_zh.md)
 
 </div>
 
@@ -78,6 +78,7 @@ flowchart LR
 ```
 
 Three hardware-matched quantization tracks plus tiered context:
+- **v0.8 Full-Stack (`Rand-Sign H_128` + `ShortChain-16` + Zero-Data Outlier Guard, `2.166 / 2.666 b/w`)**: Single-pass `Rand-Sign H_128` rotation, independent 16-step / 32-weight trellis chains (`zero-s0`, `per-row sc_row`, zero cross-lane shuffles, 16 KB SMEM/LDS), and standalone zero-JIT `libwarpbit_v08.so` zero-leakage salient-column protection (`-73.65%` 2.0b PPL drop at `+8.33%` latency overhead on RTX 3060; see [`docs/ARCHITECTURE_V8.md`](docs/ARCHITECTURE_V8.md)).
 - **H4-Chirp (`4.125 b/w` effective)**: Register-only `H_128` rotation + zero-LUT Tensor Core GEMM compressing 100% of linears, embeddings, and `lm_head` (`csrc/h4_kernels.cu`).
 - **256S Dual-Pipe (`2.00 / 2.50 b/w`)**: 4-thread-per-group SMEM+ALU overlapped trellis decoder (`csrc/f2_256s_dualpipe.cu`) for 27B–31B dense LLMs on 12 GB GPUs.
 - **1024S TCQ & v0.7 Ultra-Lean (`1.25 / 1.75 / 2.25 b/w` in v0.6; `~2.006 b/w` in v0.7)**: Single-pass `Rand-Sign H_128` + `zero-s0` + per-row FP16 scale (`sc_row`) paired with portable CUDA/HIP `DP x EP` MoE kernels (`csrc/warpbit_universal_ep.cu`, `warpbit/v7_ep.py`).
