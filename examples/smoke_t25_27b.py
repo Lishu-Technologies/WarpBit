@@ -1,5 +1,6 @@
 """Run a 27B parameter LLM at 2.5-bit Trellis inside a single 12 GB GPU via WarpBit + vLLM."""
 
+import os
 import sys
 from warpbit.vllm_plugin import install_vllm_patch
 
@@ -8,7 +9,7 @@ from vllm import LLM, SamplingParams  # noqa: E402
 
 
 def main():
-    model_dir = sys.argv[1] if len(sys.argv) > 1 else "/home/ma/vllm_bench/models/Qwen3.5-27B-T2p5-LDLQ"
+    model_dir = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("WARPBIT_MODEL", "Jugan1996/Qwen3.8-27B-WarpBit-v6")
     llm = LLM(
         model=model_dir,
         dtype="half",

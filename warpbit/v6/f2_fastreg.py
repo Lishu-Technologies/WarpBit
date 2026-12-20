@@ -81,9 +81,9 @@ class F2ChirpRotation:
 V7_RAND_SIGN_MASKS = (0x5E014053, 0x26D1FB64, 0x29F5F284, 0x86E7AD3A)
 
 
-def _v7_rand_sign_128() -> torch.Tensor:
-    """Deterministic +/-1 128-dim Rademacher sign vector matching CUDA v7_rand_sign128()."""
-    signs = [-1.0 if ((V7_RAND_SIGN_MASKS[i >> 5] >> (i & 31)) & 1) else 1.0 for i in range(128)]
+def _v7_rand_sign_128(sign_masks: tuple[int, int, int, int] = V7_RAND_SIGN_MASKS) -> torch.Tensor:
+    """Deterministic +/-1 128-dim Rademacher sign vector matching CUDA keyed_rand_sign128()."""
+    signs = [-1.0 if ((sign_masks[i >> 5] >> (i & 31)) & 1) else 1.0 for i in range(128)]
     return torch.tensor(signs, dtype=torch.float32)
 
 
@@ -97,16 +97,22 @@ def v7_effective_bits(bits: int, in_features: int) -> float:
 
 
 class RandSignH128Rotation:
-    """WarpBit v0.7 Single-Pass Random-Sign Hadamard-128 Rotation: R = diag(s_v7) @ H_128.
+    """WarpBit v0.7/v0.9 Single-Pass Random-Sign Hadamard-128 Rotation: R = diag(s) @ H_128.
 
+    - Supports per-matrix VaultKey v2 128-bit `sign_masks` (defaults to public `V7_RAND_SIGN_MASKS`).
     - 128/128 full-support orthogonal dispersion (vs 64/128 for semi-bent F2-Chirp)
     - 1x FWHT (7 butterfly stages -> 2x faster than F2-Chirp)
     - Exact orthogonality: R @ R^T = I_128 -> (W @ R) @ (x @ R)^T == W @ x^T identically!
     """
 
-    def __init__(self, device: torch.device | str = "cpu"):
+    def __init__(
+        self,
+        device: torch.device | str = "cpu",
+        sign_masks: tuple[int, int, int, int] | None = None,
+    ):
+        self.sign_masks = V7_RAND_SIGN_MASKS if sign_masks is None else tuple(int(m) & 0xFFFFFFFF for m in sign_masks)
         H = _build_hadamard_128(device=device, dtype=torch.float32)
-        s = _v7_rand_sign_128().to(device)
+        s = _v7_rand_sign_128(self.sign_masks).to(device)
         self.s = s
         self.R = s.unsqueeze(1) * H  # [128, 128]: diag(s) @ H_128
         self.R_T = self.R.t().contiguous()

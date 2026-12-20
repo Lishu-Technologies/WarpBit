@@ -1,4 +1,4 @@
-"""Dynamic ctypes bindings for WarpBit compiled CUDA shared libraries."""
+"""Dynamic ctypes bindings for WarpBit compiled CUDA / ROCm-HIP shared libraries."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ _LIB_F2_256S = None
 _LIB_ZC = None
 _LIB_INFKV = None
 _LIB_V08 = None
+_LIB_NEMOTRON = None
 
 
 def find_lib_dir() -> Path:
@@ -67,6 +68,13 @@ def get_h4_lib() -> ctypes.CDLL:
             lib.launch_h4_randh128_bf16.argtypes = [
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
             ]
+        if hasattr(lib, "launch_h4_randh128_keyed_fp16"):
+            for sym in ("launch_h4_randh128_keyed_fp16", "launch_h4_randh128_keyed_bf16"):
+                getattr(lib, sym).argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                    ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.c_void_p,
+                ]
         lib.launch_h4_project_fp16.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -91,6 +99,11 @@ def get_h4_lib() -> ctypes.CDLL:
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
         ]
+        if hasattr(lib, "launch_h4_embed_decentered_fp16"):
+            lib.launch_h4_embed_decentered_fp16.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
         if hasattr(lib, "launch_bf16_gemv_b1"):
             lib.launch_bf16_gemv_b1.argtypes = [
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
@@ -115,6 +128,13 @@ def get_h4_lib() -> ctypes.CDLL:
             ]
             lib.launch_qkv_bias_rope_kv_write_fp16.argtypes = [
                 ctypes.c_void_p] * 8 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+        if hasattr(lib, "launch_rep_penalty_argmax_fp16"):
+            for sym in ("launch_rep_penalty_argmax_fp16", "launch_rep_penalty_argmax_bf16"):
+                getattr(lib, sym).argtypes = [
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+                ]
         _LIB_H4 = lib
     return _LIB_H4
 
@@ -194,6 +214,8 @@ def get_f2_256s_lib() -> ctypes.CDLL:
         lib.launch_pack_256s_2p5.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
         lib.launch_decode_256s_2p5_rows.argtypes = [ctypes.c_void_p] * 4 + [ctypes.c_int] * 3 + [ctypes.c_void_p]
         lib.launch_f2_256s_2p5_b1.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
+        if hasattr(lib, "launch_f2_256s_2b_moe_b1"):
+            lib.launch_f2_256s_2b_moe_b1.argtypes = [ctypes.c_void_p] * 5 + [ctypes.c_int] * 5 + [ctypes.c_void_p]
         if hasattr(lib, "launch_f2_256s_2p5_moe_b1"):
             lib.launch_f2_256s_2p5_moe_b1.argtypes = [ctypes.c_void_p] * 6 + [ctypes.c_int] * 5 + [ctypes.c_void_p]
             lib.launch_f2_moe_act_pad_fp16.argtypes = [ctypes.c_void_p] * 2 + [ctypes.c_int] * 4 + [ctypes.c_void_p]
@@ -217,6 +239,9 @@ def get_zc_lib() -> ctypes.CDLL:
         lib = ctypes.CDLL(str(so_path))
         lib.zc_alloc_and_copy_mapped.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
         lib.zc_alloc_and_copy_mapped.restype = ctypes.c_void_p
+        if hasattr(lib, "zc_free_mapped"):
+            lib.zc_free_mapped.argtypes = [ctypes.c_void_p]
+            lib.zc_free_mapped.restype = ctypes.c_int
         lib.launch_zc_embed_fp16.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
@@ -288,3 +313,51 @@ def get_v08_lib() -> ctypes.CDLL:
             ]
         _LIB_V08 = lib
     return _LIB_V08
+
+
+def get_nemotron_lib() -> ctypes.CDLL:
+    """Load WarpBit v0.9 fused Nemotron-H (Mamba-2 + NoPE GQA + H4 MoE) CUDA/HIP library."""
+    global _LIB_NEMOTRON
+    if _LIB_NEMOTRON is None:
+        p = os.environ.get("WARPBIT_NEMOTRON_LIB", "").strip()
+        so_path = Path(p) if p else _resolve_so("libwarpbit_nemotron.so", "libnemotron_fast.so")
+        lib = ctypes.CDLL(str(so_path))
+        lib.launch_mamba2_step_fused_bf16.argtypes = (
+            [ctypes.c_void_p] * 12
+            + [ctypes.c_int] * 4
+            + [ctypes.c_float] * 3
+            + [ctypes.c_void_p]
+        )
+        lib.launch_gqa_nope_decode_b1_bf16.argtypes = (
+            [ctypes.c_void_p] * 7
+            + [ctypes.c_int] * 4
+            + [ctypes.c_float, ctypes.c_void_p]
+        )
+        lib.launch_h4_moe_b1_fp16.argtypes = (
+            [ctypes.c_void_p] * 5
+            + [ctypes.c_int] * 4
+            + [ctypes.c_void_p]
+        )
+        lib.launch_relu2_pad_fp16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_rmsnorm_bf16_dual.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+        ]
+        lib.launch_add_residual_bf16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_moe_weighted_add_shared_bf16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+        ]
+        lib.launch_relu2_bf16_inplace.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        lib.launch_nemotron_router_topk_bf16.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_void_p,
+        ]
+        _LIB_NEMOTRON = lib
+    return _LIB_NEMOTRON

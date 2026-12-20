@@ -3,9 +3,11 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+warpbit/lib/
 warpbit/lib/*.so
 csrc/*.so
 *.safetensors
+*.wbv2
 *.bin
 *.pt
 .DS_Store

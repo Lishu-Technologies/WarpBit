@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import gc
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 import torch
 import torch.nn.functional as F
@@ -38,8 +40,9 @@ from warpbit.dit import (
     warpbit_sage_sdpa_context,
 )
 
-V6_ROOT = Path("/home/ma/v6_verify")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/bench_dit_v6_turbo.json")
+V6_ROOT = Path(os.environ.get("WARPBIT_V6_ROOT", "./models/v6_verify"))
+DIT_CACHE_ROOT = Path(os.environ.get("WARPBIT_DIT_CACHE", "./models/dit_cache"))
+OUT_JSON = REPO_ROOT / "output" / "bench_dit_v6_turbo.json"
 
 
 def _cleanup():
@@ -136,7 +139,7 @@ def main():
     )
 
     # 2. HunyuanVideo-13B v6_F2_X10 (768x448x33f, real cached embeds)
-    hy_emb = torch.load("/mnt/d/models_dit/cache_hy13b_embeds.pt", map_location="cpu", weights_only=False)
+    hy_emb = torch.load(DIT_CACHE_ROOT / "cache_hy13b_embeds.pt", map_location="cpu", weights_only=False)
     gen = torch.Generator(device="cpu").manual_seed(42)
     hy_lat = torch.randn((1, 16, 9, 56, 96), generator=gen, dtype=torch.bfloat16)
     hy_t = torch.tensor([500.0], dtype=torch.bfloat16)
@@ -177,7 +180,7 @@ def main():
     )
 
     # 4. LTX-2-19B v6_F2_X10 (768x512x49f Audio+Video)
-    ltx_emb = torch.load("/mnt/d/models_dit/cache_ltx2_conn.pt", map_location="cpu", weights_only=False)
+    ltx_emb = torch.load(DIT_CACHE_ROOT / "cache_ltx2_conn.pt", map_location="cpu", weights_only=False)
     gen = torch.Generator(device="cpu").manual_seed(42)
     nf, nh, nw, af = 7, 16, 24, 50
     ltx_v = torch.randn((1, nf * nh * nw, 128), generator=gen, dtype=torch.bfloat16)

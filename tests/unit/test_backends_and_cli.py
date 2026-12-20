@@ -74,17 +74,22 @@ def test_unknown_backend_raises_key_error():
 
 
 def test_catalog_integrity_and_resolution():
-    assert len(CATALOG) == 29
+    assert len(CATALOG) == 31
     aliases = [m.alias for m in CATALOG]
     repos = [m.repo_name for m in CATALOG]
-    assert len(set(aliases)) == 29
-    assert len(set(repos)) == 29
+    assert len(set(aliases)) == 31
+    assert len(set(repos)) == 31
 
     assert len(list_catalog("flagship")) == 5
-    assert len(list_catalog("llm")) == 7
+    assert len(list_catalog("llm")) == 9
     assert len(list_catalog("omni")) == 1
     assert len(list_catalog("image")) == 6
     assert len(list_catalog("video")) == 10
+
+    n12 = resolve_model_spec("nemotron-30b-t2.5")
+    n24 = resolve_model_spec("nemotron-30b-h4")
+    assert n12 is not None and n12.min_vram_gb == 12
+    assert n24 is not None and n24.min_vram_gb == 24
 
     e1 = resolve_model_spec("qwen3.8-27b")
     e2 = resolve_model_spec("Jugan1996/Qwen3.8-27B-WarpBit-v6")

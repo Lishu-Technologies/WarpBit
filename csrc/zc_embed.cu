@@ -20,6 +20,15 @@ __global__ void zc_embed_fp16_kernel(
 
 extern "C" {
 
+namespace {
+struct ZcAllocEntry {
+    void* dev_ptr;
+    void* host_ptr;
+};
+constexpr int ZC_MAX_ALLOCS = 128;
+static ZcAllocEntry g_zc_allocs[ZC_MAX_ALLOCS] = {};
+} // namespace
+
 void* zc_alloc_and_copy_mapped(const void* src_host, size_t n_bytes) {
     void* pinned_host = nullptr;
     wb_error_t e1 = WB_HOST_ALLOC_MAPPED(&pinned_host, n_bytes);
@@ -35,7 +44,30 @@ void* zc_alloc_and_copy_mapped(const void* src_host, size_t n_bytes) {
         WB_HOST_FREE(pinned_host);
         return nullptr;
     }
+    for (int i = 0; i < ZC_MAX_ALLOCS; ++i) {
+        if (g_zc_allocs[i].dev_ptr == nullptr) {
+            g_zc_allocs[i].dev_ptr = dev_ptr;
+            g_zc_allocs[i].host_ptr = pinned_host;
+            break;
+        }
+    }
     return dev_ptr;
+}
+
+int zc_free_mapped(void* dev_ptr) {
+    if (dev_ptr == nullptr) return 0;
+    for (int i = 0; i < ZC_MAX_ALLOCS; ++i) {
+        if (g_zc_allocs[i].dev_ptr == dev_ptr) {
+            void* hp = g_zc_allocs[i].host_ptr;
+            g_zc_allocs[i].dev_ptr = nullptr;
+            g_zc_allocs[i].host_ptr = nullptr;
+            wb_error_t e = WB_HOST_FREE(hp);
+            return (e == WB_SUCCESS) ? 0 : -1;
+        }
+    }
+    // Fallback if allocated directly with unified addressing
+    wb_error_t e = WB_HOST_FREE(dev_ptr);
+    return (e == WB_SUCCESS) ? 0 : -1;
 }
 
 void launch_zc_embed_fp16(

@@ -13,7 +13,8 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 import torch
 import torch.nn.functional as F
@@ -31,8 +32,8 @@ from warpbit.dit import (
     warpbit_sage_sdpa_context,
 )
 
-W2_ROOT = Path("/mnt/d/models_wave2")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/verify_wave2_dits.json")
+W2_ROOT = Path(os.environ.get("WARPBIT_WAVE2_ROOT", "./models/wave2"))
+OUT_JSON = REPO_ROOT / "output" / "verify_wave2_dits.json"
 
 
 def _cleanup():

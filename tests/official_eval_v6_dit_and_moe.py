@@ -1,6 +1,6 @@
 """Official-Method Quality, Latency, VRAM & Kernel Verification for WarpBit v0.6 DiT (4 Flagship Models) + MoE (2 Flagship Models).
 
-Runs on RTX 3060 12 GB with 100% real WarpBit v0.6 checkpoints from /home/ma/v6_verify/:
+Runs on RTX 3060 12 GB with 100% real WarpBit v0.6 checkpoints from $WARPBIT_V6_ROOT:
   Part 1 (MoE): Qwen4-35B-A3B-WarpBit-1Bit (1.00b, 256E) & Qwen3-Omni-30B-A3B-WarpBit-T1.5 (1.50b, 128E)
     - Live 1-launch fused 3D MoE Top-8 FP16 GEMV (`f2_moe_gemv_v4_fp16`) on REAL checkpoint weights
     - Exact numerical parity vs reference dequant (rel_err) + wrong-key cryptographic lock check (cos)
@@ -18,6 +18,7 @@ from __future__ import annotations
 import gc
 import json
 import math
+import os
 import time
 from pathlib import Path
 
@@ -52,9 +53,12 @@ def _wrong_edge_u32(bits: int, device: torch.device) -> torch.Tensor:
     wv.upload_to_gpu(device)
     return ext.build_f2_edge_cache(bits).to(device)
 
-V6_ROOT = Path("/home/ma/v6_verify")
-OUT_DIR = Path("/mnt/d/antigravity/WarpBit/output/v6_verify_media")
-OUT_JSON = Path("/mnt/d/antigravity/WarpBit/output/eval_v6_dit_and_moe.json")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+V6_ROOT = Path(os.environ.get("WARPBIT_V6_ROOT", "./models/v6_verify"))
+BF16_ROOT = Path(os.environ.get("WARPBIT_BF16_ROOT", "./models/bf16"))
+DIT_CACHE_ROOT = Path(os.environ.get("WARPBIT_DIT_CACHE", "./models/dit_cache"))
+OUT_DIR = REPO_ROOT / "output" / "v6_verify_media"
+OUT_JSON = REPO_ROOT / "output" / "eval_v6_dit_and_moe.json"
 
 
 def _cleanup():
@@ -232,8 +236,8 @@ def bench_qwen_image_end2end(device: torch.device) -> dict:
     from diffusers import AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler, QwenImagePipeline, QwenImageTransformer2DModel
     from transformers import Qwen2Tokenizer
 
-    base = Path("/home/ma/models_bf16/Qwen-Image-2512")
-    emb = torch.load("/mnt/d/models_dit/qwen_image_verify/qwen_image_prompt_embeds_seed42.pt", map_location="cpu", weights_only=False)
+    base = BF16_ROOT / "Qwen-Image-2512"
+    emb = torch.load(DIT_CACHE_ROOT / "qwen_image_verify" / "qwen_image_prompt_embeds_seed42.pt", map_location="cpu", weights_only=False)
     p_emb, p_mask = emb["p_emb"], emb["p_mask"]
     n_emb, n_mask = emb["n_emb"], emb["n_mask"]
     tokenizer = Qwen2Tokenizer.from_pretrained(str(base / "tokenizer"))
@@ -313,7 +317,7 @@ def bench_qwen_image_end2end(device: torch.device) -> dict:
     psnr_v6, mae_v6 = _psnr_mae(imgs["v6_H4_Chirp"], imgs["v6_F2_X10"])
     res["psnr_v6_F2_vs_H4_db"] = round(psnr_v6, 2)
     res["mae_v6_F2_vs_H4"] = round(mae_v6, 2)
-    ref_v02_p = Path("/mnt/d/models_dit/qwen_image_verify/qwen_image_2512_H4_seed42.png")
+    ref_v02_p = DIT_CACHE_ROOT / "qwen_image_verify" / "qwen_image_2512_H4_seed42.png"
     if ref_v02_p.exists():
         ref_v02 = np.array(Image.open(str(ref_v02_p)))
         p_h4, m_h4 = _psnr_mae(imgs["v6_H4_Chirp"], ref_v02)
@@ -376,7 +380,7 @@ def bench_video_dits_steps(device: torch.device) -> dict:
 
     # 3B. HunyuanVideo-13B (768x448x33f -> latent [1, 16, 9, 56, 96], real cached Llama3+CLIP embeds)
     print("  -- HunyuanVideo-13B (13B MMDiT, 768x448x33f, real cached embeds) --", flush=True)
-    hy_emb = torch.load("/mnt/d/models_dit/cache_hy13b_embeds.pt", map_location="cpu", weights_only=False)
+    hy_emb = torch.load(DIT_CACHE_ROOT / "cache_hy13b_embeds.pt", map_location="cpu", weights_only=False)
     gen = torch.Generator(device="cpu").manual_seed(42)
     hy_lat = torch.randn((1, 16, 9, 56, 96), generator=gen, dtype=torch.bfloat16)
     hy_t = torch.tensor([500.0], dtype=torch.bfloat16)
@@ -425,7 +429,7 @@ def bench_video_dits_steps(device: torch.device) -> dict:
 
     # 3C. LTX-2-19B (19B Audio+Video Joint DiT, 768x512x49f, real cached Gemma3+Connector embeds)
     print("  -- LTX-2-19B (19B Audio+Video DiT, 768x512x49f, real cached embeds) --", flush=True)
-    ltx_emb = torch.load("/mnt/d/models_dit/cache_ltx2_conn.pt", map_location="cpu", weights_only=False)
+    ltx_emb = torch.load(DIT_CACHE_ROOT / "cache_ltx2_conn.pt", map_location="cpu", weights_only=False)
     gen = torch.Generator(device="cpu").manual_seed(42)
     # 768x512x49f -> latent (F=7, H=16, W=24) -> 7*16*24 = 2688 video tokens; audio_num_frames=50
     nf, nh, nw, af = 7, 16, 24, 50

@@ -1,5 +1,6 @@
 """Minimal 10-second verification script for WarpBit H4-G128 (4.125-bit) on vLLM."""
 
+import os
 import sys
 from warpbit.vllm_plugin import install_vllm_patch
 
@@ -8,7 +9,7 @@ from vllm import LLM, SamplingParams  # noqa: E402
 
 
 def main():
-    model_dir = sys.argv[1] if len(sys.argv) > 1 else "/home/ma/vllm_bench/models/Qwen3.5-9B-H4-G128-GPTQ"
+    model_dir = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("WARPBIT_MODEL", "Jugan1996/Qwen3.5-9B-WarpBit-H4")
     llm = LLM(
         model=model_dir,
         dtype="half",

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpbit"
-version = "0.8.0"
-description = "WarpBit v0.8: Data-free 1.25–4.125-bit CUDA, AMD ROCm/HIP & Triton inference kernels with Zero-Data Outlier Guard, Multi-GPU DPxEP MoEs, and Video/Image DiTs."
+version = "0.9.0"
+description = "WarpBit v0.9: Zero-external-data 1.25-4.125-bit CUDA (sm_75-sm_120), AMD ROCm/HIP & Hygon DCU inference kernels with VaultKey v2 AEAD, fused Mamba-2+MoE graph runtime, and Video/Image DiTs."
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
 requires-python = ">=3.10"
@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 build = ["ninja>=1.11"]
+vault = ["cryptography>=42.0"]
 triton = ["triton>=3.0; platform_system == 'Linux'"]
 vllm = ["vllm>=0.30"]
 dit = ["diffusers>=0.35", "accelerate>=1.0", "transformers>=4.45", "imageio", "imageio-ffmpeg"]

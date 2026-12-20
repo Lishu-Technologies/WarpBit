@@ -18,7 +18,8 @@ import time
 from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 import torch
 import torch.nn as nn
@@ -37,9 +38,9 @@ from warpbit.kernels import get_h4_lib
 from warpbit.v6 import VaultKey
 from warpbit.v6._ext import get_f2v3_ext
 
-CKPT_DIR = Path(os.environ.get("QWEN4_CKPT_DIR", "/home/ma/v6_verify/Qwen4-35B-A3B-WarpBit-1Bit"))
-PLE_DIR = Path(os.environ.get("QWEN4_PLE_DIR", str(CKPT_DIR / "ple_cpu_shards") if (CKPT_DIR / "ple_cpu_shards").is_dir() else "/home/ma/models_warpbit/Qwen4-35B-A3B-WarpBit-1Bit/ple_cpu_shards"))
-OUT_JSON = Path(os.environ.get("QWEN4_OUT_JSON", "/mnt/d/antigravity/WarpBit/output/bench_qwen4_35b_1bit_spec.json"))
+CKPT_DIR = Path(os.environ.get("QWEN4_CKPT_DIR", "./models/Qwen4-35B-A3B-WarpBit-1Bit"))
+PLE_DIR = Path(os.environ.get("QWEN4_PLE_DIR", str(CKPT_DIR / "ple_cpu_shards")))
+OUT_JSON = Path(os.environ.get("QWEN4_OUT_JSON", str(REPO_ROOT / "output" / "bench_qwen4_35b_1bit_spec.json")))
 
 
 class _H4Scratch:

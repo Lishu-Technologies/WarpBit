@@ -20,7 +20,8 @@ import time
 import torch
 import torch.nn.functional as F
 
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 from warpbit.v6 import VaultKey, WarpInfBudget, WarpInfF2Engine, WarpInfF2LayerCache
 
@@ -319,7 +320,7 @@ def main():
         "test4_three_aces": test_4_three_aces_adaptive_profiles(),
         "total_elapsed_s": round(time.perf_counter() - t0, 2),
     }
-    out_p = Path("/mnt/d/antigravity/WarpBit/output/verify_warpinf_f2_infinite.json")
+    out_p = REPO_ROOT / "output" / "verify_warpinf_f2_infinite.json"
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(res, indent=2), encoding="utf-8")
     print(f"\n=== ALL WARPINF-F2 INFINITE CONTEXT TESTS PASSED ({res['total_elapsed_s']}s) -> {out_p} ===")

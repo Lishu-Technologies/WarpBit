@@ -42,37 +42,41 @@ fi
 
 echo "[WarpBit build] arch=${ARCH} | nvcc=${NVCC_BIN} (${NVCC_VER}) | flags=${GENCODE_FLAGS[*]} | out=${OUT_DIR}"
 
-echo "  (1/6) Compiling h4_kernels.cu -> libwarpbit_h4.so"
+echo "  (1/9) Compiling h4_kernels.cu -> libwarpbit_h4.so"
 "$NVCC_BIN" -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/h4_kernels.cu" -o "$OUT_DIR/libwarpbit_h4.so"
 
-echo "  (2/6) Compiling t25_trellis_kernels.cu -> libwarpbit_t25.so"
+echo "  (2/9) Compiling t25_trellis_kernels.cu -> libwarpbit_t25.so"
 "$NVCC_BIN" -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/t25_trellis_kernels.cu" -o "$OUT_DIR/libwarpbit_t25.so"
 
-echo "  (3/6) Compiling t25_1024s_kernels.cu -> libwarpbit_t25_1024s.so"
+echo "  (3/9) Compiling t25_1024s_kernels.cu -> libwarpbit_t25_1024s.so"
 "$NVCC_BIN" -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/t25_1024s_kernels.cu" -o "$OUT_DIR/libwarpbit_t25_1024s.so"
 
-echo "  (4/6) Compiling zc_embed.cu -> libwarpbit_zc.so"
+echo "  (4/9) Compiling zc_embed.cu -> libwarpbit_zc.so"
 "$NVCC_BIN" -O3 "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/zc_embed.cu" -o "$OUT_DIR/libwarpbit_zc.so"
 
-echo "  (5/6) Compiling f2_256s_dualpipe.cu -> libwarpbit_256s.so"
+echo "  (5/9) Compiling f2_256s_dualpipe.cu -> libwarpbit_256s.so"
 "$NVCC_BIN" -O3 "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/f2_256s_dualpipe.cu" -o "$OUT_DIR/libwarpbit_256s.so"
 
-echo "  (6/7) Compiling warpinf_f2_kv.cu -> libwarpbit_infkv.so"
+echo "  (6/9) Compiling warpinf_f2_kv.cu -> libwarpbit_infkv.so"
 "$NVCC_BIN" -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/warpinf_f2_kv.cu" -o "$OUT_DIR/libwarpbit_infkv.so"
 
-echo "  (7/8) Compiling warpbit_universal_ep.cu -> libwarpbit_ep.so"
+echo "  (7/9) Compiling warpbit_universal_ep.cu -> libwarpbit_ep.so"
 "$NVCC_BIN" -std=c++17 -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/warpbit_universal_ep.cu" -o "$OUT_DIR/libwarpbit_ep.so"
 
-echo "  (8/8) Compiling v08_outlier_guard.cu -> libwarpbit_v08.so"
+echo "  (8/9) Compiling v08_outlier_guard.cu -> libwarpbit_v08.so"
 "$NVCC_BIN" -O3 --use_fast_math "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
   "$SCRIPT_DIR/v08_outlier_guard.cu" -o "$OUT_DIR/libwarpbit_v08.so"
+
+echo "  (9/9) Compiling nemotron_fast_kernels.cu -> libwarpbit_nemotron.so"
+"$NVCC_BIN" -O3 "${GENCODE_FLAGS[@]}" -Xcompiler -fPIC -shared \
+  "$SCRIPT_DIR/nemotron_fast_kernels.cu" -o "$OUT_DIR/libwarpbit_nemotron.so"
 
 ls -lh "$OUT_DIR"/libwarpbit_*.so
 echo "[WarpBit build] SUCCESS"

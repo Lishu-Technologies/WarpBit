@@ -26,6 +26,7 @@ _KERNEL_LIBS = (
     "libwarpbit_infkv.so",
     "libwarpbit_ep.so",
     "libwarpbit_v08.so",
+    "libwarpbit_nemotron.so",
 )
 
 _NATIVE_SOURCES = (
@@ -34,6 +35,7 @@ _NATIVE_SOURCES = (
     "warpinf_f2_kv.cu",
     "warpbit_universal_ep.cu",
     "v08_outlier_guard.cu",
+    "nemotron_fast_kernels.cu",
 )
 
 

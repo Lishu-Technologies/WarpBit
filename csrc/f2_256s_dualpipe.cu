@@ -594,7 +594,106 @@ __global__ void dp_reduce_fp16_kernel(const float* __restrict__ tmp, u16* __rest
 // PART C: GPU-NATIVE FUSED TOP-K MoE B=1 KERNELS (ZERO CPU SYNC, 100% CUDA-GRAPHABLE)
 //   - Single launch executes ALL top_k experts in parallel across grid!
 //   - Zero .tolist() GPU->CPU syncs, zero per-expert Python loops, split=1 (no tmp reduction)!
+//   - Covers BOTH 2.00-bit (16 KB SMEM/LDS) AND 2.50-bit (32 KB SMEM/LDS) across CUDA & HIP!
 // =============================================================================
+template <int WARPS, int MIN_BLKS, int RATIO>
+__global__ void __launch_bounds__(WARPS * 32, MIN_BLKS)
+f2_256s_2b_moe_b1_kernel(
+    const uint4* __restrict__ q_u4,    // [E, total_rt, pgroups, 2, 32]
+    const u16* __restrict__ scales,    // [E, rows, groups]
+    const u32* __restrict__ x_fp16x2,  // [k/2] if x_batched==0 else [top_k, k/2]
+    const int64_t* __restrict__ top_k_idx, // [top_k] on GPU
+    u16* __restrict__ y_fp16,          // [top_k, rows]
+    int rows, int k, int top_k, int x_batched
+) {
+    const u32 k0 = d_256s_k0, k1 = d_256s_k1, k2 = d_256s_k2, k3 = d_256s_k3;
+    __shared__ u32 smem_lut[4096]; // 16 KB SMEM/LDS built ONCE per CTA!
+    for (int idx = threadIdx.x; idx < 4096; idx += WARPS * 32) {
+        smem_lut[idx] = keyed_ih_f16x2((u32)idx, k0, k1, k2, k3);
+    }
+    __syncthreads();
+
+    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, g = lane >> 2, t = lane & 3;
+    const int groups = k >> 7, pgroups = k >> 8;
+    const int total_rt = rows >> 4;
+    const int total_tasks = top_k * total_rt;
+    const size_t expert_stride_blk = (size_t)total_rt * (size_t)pgroups * 64ULL;
+    const size_t expert_stride_s = (size_t)rows * (size_t)groups;
+    const size_t x_stride = x_batched ? (size_t)(k >> 1) : 0ULL;
+
+    for (int task = blockIdx.x * WARPS + warp; task < total_tasks; task += gridDim.x * WARPS) {
+        const int slot = task / total_rt;
+        const int rt = task % total_rt;
+        const int e_idx = (int)top_k_idx[slot];
+
+        const uint4* q4_e = q_u4 + (size_t)e_idx * expert_stride_blk;
+        const u16*   sc_e = scales + (size_t)e_idx * expert_stride_s;
+        const u32*   x_e  = x_fp16x2 + (size_t)slot * x_stride;
+
+        const int r0 = rt * 16 + g, r1 = r0 + 8;
+        float tot0 = 0.0f, tot1 = 0.0f;
+        const u32* s0_p = reinterpret_cast<const u32*>(sc_e + (size_t)r0 * groups);
+        const u32* s1_p = reinterpret_cast<const u32*>(sc_e + (size_t)r1 * groups);
+
+        for (int pg = 0; pg < pgroups; ++pg) {
+            const size_t blk = (size_t)rt * pgroups + pg;
+            const uint4 a0 = WB_LDG(q4_e + (blk * 2 + 0) * 32 + lane);
+            const uint4 a1 = WB_LDG(q4_e + (blk * 2 + 1) * 32 + lane);
+            const u32 sc0_pair = WB_LDG(s0_p + pg), sc1_pair = WB_LDG(s1_p + pg);
+
+            #define DO_2B_MOE_GRP(LO0, HI0, LO1, HI1, XOFF, SC0, SC1) do { \
+                const uint4 xv0 = WB_LDG(reinterpret_cast<const uint4*>(x_e + (XOFF) + 0)); \
+                const uint4 xv1 = WB_LDG(reinterpret_cast<const uint4*>(x_e + (XOFF) + 4)); \
+                const uint4 xv2 = WB_LDG(reinterpret_cast<const uint4*>(x_e + (XOFF) + 8)); \
+                const uint4 xv3 = WB_LDG(reinterpret_cast<const uint4*>(x_e + (XOFF) + 12)); \
+                const u32 sh0 = WB_SHFL_UP_32((((HI0) >> 24) & 0xFu) << 4 | ((HI0) >> 28), 1); \
+                const u32 sh1 = WB_SHFL_UP_32((((HI1) >> 24) & 0xFu) << 4 | ((HI1) >> 28), 1); \
+                u32 w0 = (t == 0) ? 0u : sh0, w1 = (t == 0) ? 0u : sh1; \
+                u32 acc0 = 0u, acc1 = 0u; \
+                DP2B_STEP_DUAL(acc0, w0, (LO0)       , acc1, w1, (LO1)       , xv0.x, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 75) { DP2B_STEP_LUT(acc0, w0, (LO0) >>  4, acc1, w1, (LO1) >>  4, xv0.y, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (LO0) >>  4, acc1, w1, (LO1) >>  4, xv0.y, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (LO0) >>  8 , acc1, w1, (LO1) >>  8 , xv0.z, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 62) { DP2B_STEP_LUT(acc0, w0, (LO0) >> 12, acc1, w1, (LO1) >> 12, xv0.w, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (LO0) >> 12, acc1, w1, (LO1) >> 12, xv0.w, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (LO0) >> 16 , acc1, w1, (LO1) >> 16 , xv1.x, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 75) { DP2B_STEP_LUT(acc0, w0, (LO0) >> 20, acc1, w1, (LO1) >> 20, xv1.y, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (LO0) >> 20, acc1, w1, (LO1) >> 20, xv1.y, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (LO0) >> 24 , acc1, w1, (LO1) >> 24 , xv1.z, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 62) { DP2B_STEP_LUT(acc0, w0, (LO0) >> 28, acc1, w1, (LO1) >> 28, xv1.w, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (LO0) >> 28, acc1, w1, (LO1) >> 28, xv1.w, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (HI0)       , acc1, w1, (HI1)       , xv2.x, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 75) { DP2B_STEP_LUT(acc0, w0, (HI0) >>  4, acc1, w1, (HI1) >>  4, xv2.y, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (HI0) >>  4, acc1, w1, (HI1) >>  4, xv2.y, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (HI0) >>  8 , acc1, w1, (HI1) >>  8 , xv2.z, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 62) { DP2B_STEP_LUT(acc0, w0, (HI0) >> 12, acc1, w1, (HI1) >> 12, xv2.w, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (HI0) >> 12, acc1, w1, (HI1) >> 12, xv2.w, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (HI0) >> 16 , acc1, w1, (HI1) >> 16 , xv3.x, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 75) { DP2B_STEP_LUT(acc0, w0, (HI0) >> 20, acc1, w1, (HI1) >> 20, xv3.y, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (HI0) >> 20, acc1, w1, (HI1) >> 20, xv3.y, smem_lut, k0, k1, k2, k3); } \
+                DP2B_STEP_DUAL(acc0, w0, (HI0) >> 24 , acc1, w1, (HI1) >> 24 , xv3.z, smem_lut, k0, k1, k2, k3); \
+                if constexpr (RATIO >= 62) { DP2B_STEP_LUT(acc0, w0, (HI0) >> 28, acc1, w1, (HI1) >> 28, xv3.w, smem_lut); } \
+                else                       { DP2B_STEP_DUAL(acc0, w0, (HI0) >> 28, acc1, w1, (HI1) >> 28, xv3.w, smem_lut, k0, k1, k2, k3); } \
+                tot0 = fmaf(dp_f32(SC0), dp_h2_sum(acc0), tot0); \
+                tot1 = fmaf(dp_f32(SC1), dp_h2_sum(acc1), tot1); \
+            } while(0)
+
+            DO_2B_MOE_GRP(a0.x, a0.y, a1.x, a1.y, (((pg * 2)     << 7) + (t << 5)) >> 1, (u16)(sc0_pair & 0xffffu), (u16)(sc1_pair & 0xffffu));
+            DO_2B_MOE_GRP(a0.z, a0.w, a1.z, a1.w, (((pg * 2 + 1) << 7) + (t << 5)) >> 1, (u16)(sc0_pair >> 16),      (u16)(sc1_pair >> 16));
+            #undef DO_2B_MOE_GRP
+        }
+        tot0 += WB_SHFL_XOR_32(tot0, 1);
+        tot0 += WB_SHFL_XOR_32(tot0, 2);
+        tot1 += WB_SHFL_XOR_32(tot1, 1);
+        tot1 += WB_SHFL_XOR_32(tot1, 2);
+        if (t == 0) {
+            u16* y_e = y_fp16 + (size_t)slot * rows;
+            y_e[r0] = dp_f16(tot0);
+            y_e[r1] = dp_f16(tot1);
+        }
+    }
+}
+
 template <int WARPS, int MIN_BLKS, int RATIO>
 __global__ void __launch_bounds__(WARPS * 32, MIN_BLKS)
 f2_256s_2p5_moe_b1_kernel(
@@ -1147,6 +1246,8 @@ static void ensure_dp_init() {
     WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2b_dualpipe_kernel<16, 2, 75>), 100);
     WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2p5_dualpipe_kernel<16, 2, 62>), 100);
     WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2p5_dualpipe_kernel<16, 2, 75>), 100);
+    WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2b_moe_b1_kernel<16, 2, 62>), 100);
+    WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2b_moe_b1_kernel<16, 2, 75>), 100);
     WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2p5_moe_b1_kernel<16, 2, 62>), 100);
     WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2p5_moe_b1_kernel<16, 2, 75>), 100);
     WB_FUNC_SET_SMEM_CARVEOUT((f2_256s_2b_sc16_gemv_kernel<16, 2, 62>), 100);
@@ -1245,6 +1346,22 @@ void launch_f2_256s_2p5_b1(
     if (ratio >= 75) f2_256s_2p5_dualpipe_kernel<16, 2, 75><<<grid, 512, 0, stream>>>(q_u4, q_u1, s, x32, y, tmp, rows, k, sp);
     else             f2_256s_2p5_dualpipe_kernel<16, 2, 62><<<grid, 512, 0, stream>>>(q_u4, q_u1, s, x32, y, tmp, rows, k, sp);
     if (sp > 1) dp_reduce_fp16_kernel<<<(rows + 255) / 256, 256, 0, stream>>>(tmp, y, rows, sp);
+}
+
+void launch_f2_256s_2b_moe_b1(
+    const uint4* q_u4, const u16* s,
+    const u16* x, const int64_t* top_k_idx, u16* y,
+    int rows, int k, int top_k, int x_batched, int ratio, void* stream_ptr
+) {
+    ensure_dp_init();
+    wb_stream_t stream = (wb_stream_t)stream_ptr;
+    const u32* x32 = reinterpret_cast<const u32*>(x);
+    int target_grid = 2 * g_dp_sms;
+    int max_grid = (top_k * (rows >> 4) + 15) / 16;
+    int grid = target_grid < max_grid ? target_grid : max_grid;
+    if (grid < 1) grid = 1;
+    if (ratio >= 75) f2_256s_2b_moe_b1_kernel<16, 2, 75><<<grid, 512, 0, stream>>>(q_u4, s, x32, top_k_idx, y, rows, k, top_k, x_batched);
+    else             f2_256s_2b_moe_b1_kernel<16, 2, 62><<<grid, 512, 0, stream>>>(q_u4, s, x32, top_k_idx, y, rows, k, top_k, x_batched);
 }
 
 void launch_f2_256s_2p5_moe_b1(

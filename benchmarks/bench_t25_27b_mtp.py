@@ -6,7 +6,7 @@ import time
 import torch
 from vllm import LLM, SamplingParams
 
-MODEL_DIR = "/home/ma/vllm_bench/models/Qwen3.5-27B-T2p5-LDLQ"
+MODEL_DIR = os.environ.get("WARPBIT_MODEL", "./models/Qwen3.5-27B-T2p5-LDLQ")
 
 PROMPTS = [
     ("中文技术", "请用清晰严谨的中文详细解释大语言模型推理中的 KV-Cache 原理、显存瓶颈以及为什么量化和投机解码能显著加速单用户生成。"),
@@ -116,9 +116,11 @@ def run_mode(mode: str, num_spec: int, steps: int, out_json: str):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
+    p.add_argument("--model", default=MODEL_DIR, help="Local path or Hugging Face repo ID")
     p.add_argument("--mode", choices=["baseline", "mtp", "ngram"], required=True)
     p.add_argument("--k", type=int, default=3)
     p.add_argument("--steps", type=int, default=192)
     p.add_argument("--out", required=True)
     args = p.parse_args()
+    MODEL_DIR = args.model
     run_mode(args.mode, args.k, args.steps, args.out)

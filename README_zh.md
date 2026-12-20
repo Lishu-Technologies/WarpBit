@@ -5,16 +5,16 @@
   <img src="docs/assets/logo_light.svg" width="340" alt="WarpBit">
 </picture>
 
-### 免校准 1.25–4.125-bit 寄存器级大模型、MoE 与视频 DiT 推理引擎
-### 原生支持消费级 NVIDIA / AMD GPU 与国产异构算力集群
+### 零外部语料 1.25–4.125-bit 寄存器级大模型、混合 Mamba-2+MoE 与视频 DiT 推理引擎
+### 原生支持 NVIDIA CUDA（`sm_75`–`sm_120`）、AMD ROCm/HIP、海光 DCU 与国产异构算力集群
 
 [![CI](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishu-Technologies/WarpBit/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.8.0-0ea5e9.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v0.9.0-0ea5e9.svg)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-AGPL_3.0_%2F_Commercial-2563eb.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25173684.svg)](https://doi.org/10.5281/zenodo.25173684)
-[![ModelScope](https://img.shields.io/badge/ModelScope-29_模型权重-6366f1.svg)](https://modelscope.cn/organization/jugan96)
+[![ModelScope](https://img.shields.io/badge/ModelScope-31_模型权重-6366f1.svg)](https://modelscope.cn/organization/jugan96)
 
-[快速开始](#快速开始) · [v0.8 架构说明](docs/ARCHITECTURE_V8.md) · [平台集成与插件 SDK](docs/INTEGRATIONS.md) · [完整模型库](docs/MODEL_ZOO.md) · [硬件适配矩阵](docs/HARDWARE.md) · [多卡 DP×EP](docs/MULTI_GPU_EP.md) · [原始实测 JSON](results/README.md) · [English](README.md)
+[v0.9 核心升级](#warpbit-v090-核心升级) · [快速开始](#快速开始) · [v0.8 架构说明](docs/ARCHITECTURE_V8.md) · [平台集成与插件 SDK](docs/INTEGRATIONS.md) · [完整模型库](docs/MODEL_ZOO.md) · [硬件适配矩阵](docs/HARDWARE.md) · [多卡 DP×EP](docs/MULTI_GPU_EP.md) · [原始实测 JSON](results/README.md) · [English](README.md)
 
 </div>
 
@@ -25,26 +25,49 @@
   <img src="docs/assets/hero_v07_light.png" width="100%" alt="WarpBit v0.7 实机显存与吞吐总览">
 </picture>
 
-| 12 GB 消费卡跑 27B | RTX 3060 达 415 tok/s | 单卡 96 GB 跑 328B | 覆盖 NVIDIA · AMD · 6 大国产芯片 |
+| 12 GB 跑 30B Mamba-2+MoE | RTX 3060 达 415 tok/s | 单卡 96 GB 跑 328B | 覆盖 NVIDIA · AMD · 海光 · 6 大国产芯 |
 | :--- | :--- | :--- | :--- |
-| 8.14 GiB（2.50 b/w），22.4 tok/s | Qwen3.5-9B H4（4.125 b/w），B=16 | GLM-5.3 v0.7，46.8 tok/s，PPL 5.43 | 原生底层适配，跨 4 芯 PPL 误差 < 0.003 |
+| Nemotron-30B-A3B：10.90 GiB，L4 **114.5 tok/s** | Qwen3.5-9B H4（4.125 b/w），B=16 | GLM-5.3 v0.7，46.8 tok/s，PPL 5.43 | 单源码 CUDA/HIP 开源 + 国产原生商业包 |
 
-*WarpBit v0.7 是一套免校准（无校准集、无蒸馏，量化器闭源）QTIP 类 TCQ 与 H4 寄存器级推理系统。上图所有数据均由 [`docs/assets/make_figures.py`](docs/assets/make_figures.py) 直接读取仓库 [`results/`](results/README.md) 原始 JSON 日志生成。*
+*WarpBit 是一套零外部语料（v0.6–v0.8 严格零数据；v0.9 新增纯模型自生成 BlockLDLQ + KL-FT，量化器闭源）QTIP 类 TCQ 与 H4 寄存器级推理系统。所有实测数据均对应仓库 [`results/`](results/README.md) 原始 JSON 日志。*
+
+---
+
+## WarpBit v0.9.0 核心升级
+
+1. **单源码多卡融合 Mamba-2 + NoPE GQA + 全档位 MoE 运行时（`libwarpbit_nemotron.so` & `2.00b / 2.50b / H4`）**：
+   - 基于 `csrc/warpbit_compat.h` 统一兼容层，一套源码同时覆盖 **NVIDIA CUDA（`sm_75–sm_120` 六架构交叉编译全通）**、**AMD ROCm/HIP（`gfx1100–gfx942`）** 与 **海光 DCU（`gfx926/928/936`）**；新增 `launch_f2_256s_2b_moe_b1`，补齐 `2.00b / 2.50b / H4 4.125b` 三档 MoE 融合核。
+   - **免编译 `mamba-ssm` / `causal-conv1d`**，自动热修复 NVIDIA 上游 `modeling_nemotron_h.py` 4 处缺陷，52 层单图 CUDA Graph 实测（`NVIDIA L4`）：
+     - **`12 GB 消费版`（[`Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5`](https://huggingface.co/Jugan1996/Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5)）**：磁盘 `10.72 GiB` / 峰值显存 **`10.90 GiB`**，L4 `B=1` **`114.45 tok/s`**（长生成 `112.50 tok/s`，**8.70× 提速**，`20/20` 逐 token 对齐），`WT2=12.02`，`GSM8K-30=90.0% (27/30)`。
+     - **`24 GB 旗舰版`（[`Nemotron-Cascade-3-30B-A3B-WarpBit-H4`](https://huggingface.co/Jugan1996/Nemotron-Cascade-3-30B-A3B-WarpBit-H4)）**：磁盘 `17.48 GiB` / 峰值显存 **`17.73 GiB`**，L4 `B=1` **`58.33 tok/s`**（`69.2%` HBM 带宽，`20/20` 对齐），`WT2=9.26`，`ARC-E=78.4%`，`MMLU=53.9%`。
+2. **`Qwen2.5-7B-Instruct` 17 组外部全量基线对标（严谨统计口径 · 原始日志：[`results/v0.9/`](results/v0.9/README.md)）**：
+   - 严格区分精度主表与**同卡 `NVIDIA L4` 原生 `B=1` 吞吐**，零跨卡混列；明确标注样本量（`ARC N=500 / MMLU N=570 / HellaSwag N=300 / GSM8K N=100`）与二项 `1-SE`：
+     - **`WarpBit H4-v0.9`（`3.66 GiB`, L4 `58.7 tok/s`, `Avg-5 83.18%`）** 与 **`WarpBit v0.9 2.5b`（`2.64 GiB`, L4 `65.1 tok/s`, `Avg-5 82.50%`）** 在抽样误差内与原生 BF16（`82.49%`）无损持平，并显著领先体积更大的 `EXL2 4.25bpw (4.65 GiB, 80.99%)` 与官方 `AWQ-4bit (5.19 GiB, 80.97%)`。
+     - **对位 GGUF `imatrix` 诚实 Pareto 站位**：在 `~2.6 GiB` 档位下，`WarpBit v0.9 2.5b` 牺牲约 5% L4 `B=1` 吞吐（`65.1 vs 68.7 tok/s`）与 ~0.7 PPL（`8.78 vs 8.06`），换取 **`+4.63 pt` 下游 4 项综合推理精度（`86.80% vs 82.17%`）且零外部语料**（契合 TASA 2026 *Perplexity Illusion* 发现）。
+     - **诚实证伪与国产卡突破**：公开归档 P3 同源差分收缩先验在 MoE 饥饿场景下弱于单位阵岭收缩的证伪结论；国产算力卡 **`Tail-Biting ShortChain-16`（WAVA-3 环形首尾咬合）** 以 **0 额外比特** 补回 **`+1.398 dB`**（`10.326 → 11.724 dB`）。
+3. **VaultKey v2 加密权重容器（`warpbit/vault_v2.py`）+ L2-D1-001 锥形去中心零拷贝词表**：
+   - `scrypt` + `HKDF-SHA256` 按矩阵域隔离派生独立 `Rand-Sign H_128` 掩码（寄存器传值，仅 `+1.53 µs / <1%` 延迟）+ 4 MiB 分块 `ChaCha20-Poly1305` `.wbv2` AEAD 与防降级强制校验。
+   - L2-D1-001 锥形去中心 Q4 Embedding：`0.00 GiB` GPU 显存占用下达 **`19.71 dB` SQNR**。
 
 ---
 
 ## 快速开始
 
-**环境要求**：Linux / WSL2，NVIDIA CUDA 12.x/13.x（`sm_80`–`sm_120`）、AMD ROCm 6.4+/7.x 或海光 DTK 25.04+（`gfx1100`、`gfx1201`、`gfx936`），Python >= 3.10，PyTorch >= 2.5，Triton >= 3.0，vLLM >= 0.30（实测版本 0.34）。当前需采用源码可编辑安装（`-e .`）以便 `warpbit build` 定位 `csrc/`。
+**环境要求**：Linux / WSL2，NVIDIA CUDA 12.x/13.x（`sm_75`–`sm_120`）、AMD ROCm 6.4+/7.x（`gfx1100`、`gfx1101`、`gfx1200`、`gfx1201`、`gfx90a`、`gfx942`）或海光 DTK 25.04+（`gfx926`、`gfx928`、`gfx936`），Python >= 3.10，PyTorch >= 2.5，Triton >= 3.0，vLLM >= 0.30（实测版本 0.34）。当前需采用源码可编辑安装（`-e .`）以便 `warpbit build` 定位 `csrc/`。
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git && cd WarpBit
 pip install --no-build-isolation -e .
-warpbit build && warpbit doctor
+warpbit build && warpbit doctor   # 自动识别 NVIDIA CUDA (build.sh) 或 AMD ROCm / 海光 DCU (build_hip.sh)
 ```
 
 ```bash
-# 一键硬件体检（含按显存自动推荐模型，支持 --json 给 Agent 调用）与查看 29 个官方短名
+# 一键运行 Nemotron-Cascade-3-30B-A3B（12G T2.5 或 24G H4，免编译 mamba-ssm）
+python examples/run_nemotron_cascade_30b.py \
+    --repo Jugan1996/Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5 \
+    --prompt "请一步步推导：一列火车 2.5 小时行驶 180 公里，其平均速度是多少 m/s？"
+
+# 一键硬件体检（含按显存自动推荐模型，支持 --json 给 Agent 调用）与查看 31 个官方短名
 warpbit doctor --json
 warpbit models
 warpbit pull qwen3.8-27b --source ms

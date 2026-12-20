@@ -46,7 +46,9 @@ CATALOG: tuple[ModelEntry, ...] = (
     ModelEntry("qwen3.8-185b", "Qwen3.8-Flash-Next-WarpBit-T2.0", "flagship", "v0.6 T2.0", "2.25 b/w", "35.96 GiB (+26.8G PLE)", 48, "185B MoE, 1x 96G 77.5 tok/s, WT2 PPL 4.00"),
     ModelEntry("qwen3.5-122b", "Qwen3.5-122B-A10B-WarpBit-T1.5", "flagship", "v0.6 T1.5", "1.75 b/w", "26.92 GiB", 32, "125B MoE, 1x 96G 105.1 tok/s, AMD W7900D 38.6 tok/s"),
 
-    # --- 7 Consumer LLM & MoE (8-12 GB GPUs) ---
+    # --- 9 Consumer LLM & Hybrid MoE (8-24 GB GPUs) ---
+    ModelEntry("nemotron-30b-t2.5", "Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5", "llm", "v0.9 T2.5+H4", "2.50 b/w", "10.72 GiB (0G Emb)", 12, "30B Hybrid Mamba-2+MoE on 12 GB, L4 114.5 tok/s, GSM8K-30 90%"),
+    ModelEntry("nemotron-30b-h4", "Nemotron-Cascade-3-30B-A3B-WarpBit-H4", "llm", "v0.9 H4+BF16", "4.125 b/w", "17.48 GiB (0G Emb)", 24, "30B Hybrid Mamba-2+MoE lossless Mamba/Attn, L4 58.3 tok/s, WT2 9.26"),
     ModelEntry("qwen3.5-9b", "Qwen3.5-9B-WarpBit-H4", "llm", "H4-Chirp", "4.125 b/w", "4.30 GiB", 8, "RTX 3060 415.7 tok/s (B=16), WT2 PPL 9.60"),
     ModelEntry("qwen3.8-27b", "Qwen3.8-27B-WarpBit-v6", "llm", "256S Dual-Pipe", "2.50 b/w", "8.14 GiB", 12, "27B dense on 12 GB, 22.4 tok/s, WT2 PPL 8.13"),
     ModelEntry("gemma4-31b", "Gemma-4-31B-it-WarpBit-v6", "llm", "256S Dual-Pipe", "2.50 b/w", "9.63 GiB", 12, "31B dense on 12 GB, 18.2 tok/s"),

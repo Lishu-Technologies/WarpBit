@@ -2,6 +2,32 @@
 
 All notable changes to WarpBit are documented in this file.
 
+## [0.9.0] - 2026-12-20
+
+### Added
+- **Single-Source Multi-GPU Fused Hybrid Mamba-2 + NoPE GQA + Top-K MoE Runtime (`csrc/nemotron_fast_kernels.cu` -> `libwarpbit_nemotron.so`, `warpbit/nemotron_h_engine.py`, `examples/run_nemotron_cascade_30b.py`)**:
+  - Built 100% on `csrc/warpbit_compat.h` (dynamic SM/CU auto-scaling, portable warp/wave shuffles, software BF16 on `sm_75`): cross-compile verified across NVIDIA CUDA `sm_75`, `sm_80`, `sm_86`, `sm_89`, `sm_90`, `sm_120`, and wired into both `csrc/build.sh` (9 libraries) and `csrc/build_hip.sh` (AMD ROCm/HIP `gfx1100–gfx942` & Hygon DCU `gfx926/928/936`).
+  - **Zero `mamba-ssm` / `causal-conv1d` C++ compilation**: fused `launch_mamba2_step_fused_bf16` (~24–25 µs/layer, `cos = 1.000000`), fused 128-expert router (`launch_nemotron_router_topk_bf16`), static-KV NoPE GQA (`launch_gqa_nope_decode_b1_bf16`), and branchless Marlin `hfma2` H4 MoE (`launch_h4_moe_b1_fp16`) captured in a single 52-layer `torch.cuda.CUDAGraph`.
+  - **Automatic Upstream `modeling_nemotron_h.py` Fixes**: patches 4 upstream bugs in NVIDIA's pure-PyTorch fallback (`rmsnorm_fn` hard import, 8 GiB 6D broadcast & `B.repeat()` -> `repeat_interleave()`, `HybridMambaAttentionDynamicCache` `.device` list bug, and missing `past_key_value` forwarding in attention blocks).
+  - **Multi-Tier MoE Kernel Compatibility (`2.00b`, `2.50b`, `H4 4.125b`)**: added `launch_f2_256s_2b_moe_b1` to `csrc/f2_256s_dualpipe.cu` + `WarpBit256SMoE` / `NemotronFastGraphDecoder` dispatch across all three MoE bitrates.
+  - **Nemotron-Cascade-3-30B-A3B Dual Editions (31 Official Checkpoints Total)**:
+    - `Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5` (12 GB Consumer): `10.72 GiB` disk, `10.899 GiB` peak graph VRAM, **`114.45 tok/s`** (`112.50` sustained, `8.70×` over un-graphed fallback, `20/20` bit-exact parity) on `NVIDIA L4`, `WT2=12.0153`, `GSM8K-30=90.0% (27/30)`.
+    - `Nemotron-Cascade-3-30B-A3B-WarpBit-H4` (24 GB Flagship): `17.48 GiB` disk, `17.726 GiB` peak graph VRAM, **`58.33 tok/s`** (`57.96` sustained, `69.2%` L4 HBM, `20/20` bit-exact parity), `WT2=9.2635`, `ARC-E=78.40%`, `MMLU=53.86%`.
+- **VaultKey v2 Cryptographic Weight Protection (`warpbit/vault_v2.py`, `csrc/h4_kernels.cu`, `warpbit/v8_engine.py`, `warpbit/nemotron_h_engine.py`)**:
+  - `scrypt` (`N=2^15`) + `HKDF-SHA256` per-matrix domain separation deriving independent 128-bit Rademacher rotation masks (`launch_h4_randh128_keyed_fp16/bf16`, key-by-value register args, `+1.53 µs` / `<1%` decode overhead).
+  - 4 MiB chunked `ChaCha20-Poly1305` `.wbv2` AEAD weight containers with full 40-byte header bound into AAD + strict AEAD downgrade rejection when `vault_v2_aead` manifest mode is active.
+- **L2-D1-001 Anisotropic Cone-Decentered Zero-Copy Q4 Embeddings (`csrc/h4_kernels.cu::launch_h4_embed_decentered_fp16`, `WarpBitConeEmbed`)**:
+  - Subtracts vocabulary mean `cone_mu` prior to Q4 packing and fuses `cone_mu` re-addition in the zero-copy pinned-host lookup kernel (`19.71 dB` SQNR at `0.00 GiB` GPU VRAM).
+- **17-Model Qwen2.5-7B-Instruct External Baseline Showdown & Rigorous Ablations (`results/v0.9/`)**:
+  - **Self-Generated BlockLDLQ + KL-FT (Zero External Calibration Data)**: On `Qwen2.5-7B-Instruct`, `WarpBit H4-v0.9` (`3.60 GiB`, `58.7 tok/s` L4, `Avg-5 83.18%`) and `WarpBit v0.9 2.5b` (`2.61 GiB`, `65.1 tok/s` L4, `Avg-5 82.50%`) achieve statistical parity with native BF16 (`82.49%`, `ARC N=500 / MMLU N=570 / HellaSwag N=300 / GSM8K N=100`), outperforming larger `EXL2 4.25bpw` (`4.82 GiB`, `80.99%`) and official `AWQ-4bit` (`5.19 GiB`, `80.97%`).
+  - **Pareto Tradeoff vs GGUF `imatrix` (TASA 2026 *Perplexity Illusion*)**: At `~2.6 GiB`, `WarpBit v0.9 2.5b` trades ~5% L4 `B=1` speed (`65.1 vs 68.7 tok/s`) and ~0.7 PPL (`8.78 vs 8.06`) for `+4.63 pt` higher Avg-4 reasoning (`86.80% vs 82.17%`) with zero external calibration data.
+  - **Domestic Accelerator Breakthrough (`Tail-Biting ShortChain-16`, WAVA-3)**: Circular `s_start == s_end` Viterbi recovers **`+1.398 dB`** (`10.326 -> 11.724 dB`) at 0 extra storage bits while keeping 16-step independent chains SRAM-friendly.
+  - **Honest Falsification**: Documented that P3 homologous-delta shrinkage priors (`forward` & `inverse`) underperform simple isotropic identity ridge shrinkage (`3.008%` vs `4.695%–6.680%` held-out NMSE) and formally archived P3.
+
+### Fixed
+- Upgraded `_prefill_linear_h4` in `warpbit/v8_engine.py` to chunked tiled decode + cuBLAS (~20× faster H4 prefill with zero extra VRAM).
+- Made `tests/unit/test_nemotron_h_moe_parity.py` 100% self-contained across `H4 / 2.50b / 2.00b` tiers with zero private quantizer imports; updated `warpbit/cli.py` and `warpbit/catalog.py` for 9 kernel libs and 31 official checkpoints.
+
 ## [0.8.0] - 2026-12-18
 
 ### Added

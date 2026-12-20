@@ -1,6 +1,6 @@
-# WarpBit v0.6 / v0.7 Pre-Quantized Model Zoo (29 Checkpoints)
+# WarpBit v0.6 – v0.9 Pre-Quantized Model Zoo (31 Checkpoints)
 
-All 29 checkpoints are **data-free** (no calibration set, no post-hoc KL distillation) and mirrored on **HuggingFace (`Jugan1996`)** and **ModelScope (`jugan96`)**.
+All 31 checkpoints require **zero external calibration datasets** (v0.6–v0.8 strictly data-free; v0.9 uses pure model self-generated sequences) and are hosted on **HuggingFace (`Jugan1996`)** / **ModelScope (`jugan96`)**.
 
 > **Effective Bitrate Accounting**
 > - **v0.6 `1024S` TCQ**: Nominal `1.00 / 1.50 / 2.00 b/w` payload + `0.25 b/w` per-128-group side-info (`s0` int16 + `sc` fp16) = **1.25 / 1.75 / 2.25 b/w effective**.
@@ -22,10 +22,12 @@ All 29 checkpoints are **data-free** (no calibration set, no post-hoc KL distill
 
 ---
 
-## 2. Consumer-GPU LLM & MoE Checkpoints (8 Models · 8–12 GB VRAM)
+## 2. Consumer-GPU LLM & Hybrid MoE Checkpoints (10 Models · 8–24 GB VRAM)
 
-| Model | Nominal / Effective Bitrate | GPU VRAM | Verified RTX 3060 12 GB Result | Downloads |
+| Model | Nominal / Effective Bitrate | GPU VRAM | Verified Live GPU Result | Downloads |
 | :--- | :---: | :---: | :--- | :---: |
+| **Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5** (31.4B Hybrid Mamba-2+MoE) | v0.9 `256S 2.50b` + H4 + 0G Cone-Q4 Emb | 10.61 GiB (Peak 10.90) | L4 52L Graph: **114.45 tok/s** (zero `mamba-ssm`, 20/20 parity), WT2 12.02, GSM8K-30 90.0% | [HF](https://huggingface.co/Jugan1996/Nemotron-Cascade-3-30B-A3B-WarpBit-T2.5) |
+| **Nemotron-Cascade-3-30B-A3B-WarpBit-H4** (31.4B Hybrid Mamba-2+MoE) | v0.9 `H4 4.125b` + Lossless BF16 Mamba/Attn | 17.37 GiB (Peak 17.73) | L4 52L Graph: **58.33 tok/s** (69% HBM, 20/20 parity), WT2 **9.26**, ARC-E 78.4%, MMLU 53.9% | [HF](https://huggingface.co/Jugan1996/Nemotron-Cascade-3-30B-A3B-WarpBit-H4) |
 | **Qwen3.5-9B-WarpBit-H4** | H4 (`4.125 b/w` eff.) | 4.30 GiB | 67.77 tok/s (B=1), **415.67 tok/s** (B=16, 1K), 79,133 4K KV tokens, WT2 PPL 9.60 | [HF](https://huggingface.co/Jugan1996/Qwen3.5-9B-WarpBit-H4) · [MS](https://modelscope.cn/models/jugan96/Qwen3.5-9B-WarpBit-H4) |
 | **Qwen3.8-27B-WarpBit-v6** | 256S Dual-Pipe (`2.50 b/w`) | 8.14 GiB | **22.42 tok/s** (CUDA Graph), WT2 PPL **8.13**, 10/10 Python sanity pass@1 | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-v6) · [MS](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
 | **Gemma-4-31B-it-WarpBit-v6** | 256S Dual-Pipe (`2.50 b/w`) | 9.63 GiB | **18.15 tok/s** zero-offload on 12 GB GPU | [HF](https://huggingface.co/Jugan1996/Gemma-4-31B-it-WarpBit-v6) · [MS](https://modelscope.cn/models/jugan96/Gemma-4-31B-it-WarpBit-v6) |

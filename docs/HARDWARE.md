@@ -1,20 +1,21 @@
-# WarpBit v0.7 Hardware Compatibility & Multi-Platform Verification
+# WarpBit v0.9 Hardware Compatibility & Multi-Platform Verification
 
-WarpBit provides a **single-source open-source CUDA + AMD ROCm/HIP kernel layer** (`csrc/warpbit_compat.h`, `csrc/warpbit_universal_ep.cu`, `csrc/build.sh`, `csrc/build_hip.sh`) alongside **separately licensed commercial native backends** for 6 domestic AI accelerators.
+WarpBit provides a **single-source open-source CUDA (`sm_75`–`sm_120`) + AMD ROCm/HIP (`gfx1100`–`gfx942`) + Hygon DCU (`gfx926/928/936`) kernel layer** (`csrc/warpbit_compat.h`, `csrc/f2_256s_dualpipe.cu`, `csrc/nemotron_fast_kernels.cu`, `csrc/warpbit_universal_ep.cu`, `csrc/build.sh`, `csrc/build_hip.sh`) alongside **separately licensed commercial native backends** for 6 domestic AI accelerators (including zero-extra-bit `Tail-Biting ShortChain-16` WAVA-3, `+1.398 dB`).
 
 ---
 
 ## 1. Open-Source CUDA & AMD ROCm/HIP Verified Targets
 
-| Architecture | Target ISA | Live Silicon Verified | Key Verified Result | Raw JSON |
+| Architecture | Target ISA | Live Silicon / Compile Verified | Key Verified Result | Raw JSON |
 | :--- | :---: | :--- | :--- | :---: |
-| **NVIDIA RTX 30 (Ampere)** | `sm_86` | RTX 3060 12 GB (CUDA 13.0) | Qwen3.5-9B 415.67 tok/s (B=16); 27B 22.42 tok/s; 1M NIAH 5/5 (0.506 ms scan) | [`results/v0.6/`](../results/v0.6/README.md) |
-| **NVIDIA RTX 40 (Ada)** | `sm_89` | RTX 4090 24 GB & L4 24 GB | F2-FastReg-v3 0.090 ms; MiniMax-H3 0.79 s/pass; 1M scan 0.076 ms | [`verify_24gb_h4_rtx4090.json`](../results/v0.6/verify_24gb_h4_rtx4090.json) |
+| **NVIDIA Turing (RTX 20 / T4)** | `sm_75` | Cross-compile verified (software-BF16 via `warpbit_compat.h`) | Full 9-lib build (`build.sh`) incl. `libwarpbit_nemotron.so` & `2.00b/2.50b/H4` MoE | — |
+| **NVIDIA RTX 30 (Ampere)** | `sm_86` | RTX 3060 12 GB (CUDA 13.0) | Qwen3.5-9B 415.67 tok/s (B=16); 27B 22.42 tok/s; Mamba-2 fused 24.1 µs/layer; 1M NIAH 5/5 | [`results/v0.6/`](../results/v0.6/README.md) |
+| **NVIDIA RTX 40 / L4 (Ada)** | `sm_89` | RTX 4090 24 GB & L4 24 GB | Nemotron-30B-A3B **114.45 tok/s** (T2.5) / **58.33 tok/s** (H4); Qwen2.5-7B **58.7–70.5 tok/s**; MiniMax-H3 0.79 s/pass | [`results/v0.9/`](../results/v0.9/bench_nemotron_v9_merged.json) |
 | **NVIDIA RTX 50 / PRO (Blackwell)** | `sm_120` | RTX 5070 12 GB, RTX 5090 32 GB, RTX PRO 6000 96 GB | 125B 105.06 tok/s; 185B 77.47 tok/s; 328B v0.7 46.76 tok/s (PPL 5.4342); H4 1,466 GB/s | [`results/v0.7/`](../results/v0.7/README.md) |
-| **NVIDIA A100 / H100** | `sm_80` / `sm_90` | A100-SXM4-40GB (live) / H100 compile-ready | 125B 11.79 ms/tok (27.78 GiB, 0 NaN) | [`hbm_sweetspot_probe_results.json`](../results/v0.6/hbm_sweetspot_probe_results.json) |
-| **AMD RDNA 3** | `gfx1100` | RX 7900 XTX 24 GB & W7900D 48 GB (ROCm 7.2) | 125B 38.61 tok/s (PPL 7.18); 185B 25.64 tok/s (PPL 4.01); H4 758.2 GB/s | [`verify_amd_w7900d_turbo_v5.json`](../results/v0.6/verify_amd_w7900d_turbo_v5.json) |
-| **AMD RDNA 4** | `gfx1201` | RX 9070 XT 16 GB (ROCm 7.14) | F2-FastReg-v3 0.156 ms (1.90x vs rocBLAS); 1M scan 0.261 ms; H4 524.2 GB/s | [`verify_amd_rdna4_gfx1201.json`](../results/v0.6/verify_amd_rdna4_gfx1201.json) |
-| **Hygon DCU (Wave64)** | `gfx936` | Hygon DCU BW 64 GB (DTK 25.04 / HIP 6.1) | Open-source `build_hip.sh` builds all 5 `.so` incl. `libwarpbit_ep.so`; H4 556.2 GB/s | [`verify_hygon_dcu_gfx936.json`](../results/v0.6/verify_hygon_dcu_gfx936.json) |
+| **NVIDIA A100 / H100** | `sm_80` / `sm_90` | A100-SXM4-40GB (live) / H100 cross-compile verified | 125B 11.79 ms/tok (27.78 GiB, 0 NaN); full v0.9 17-model Qwen2.5-7B accuracy eval | [`results/v0.9/`](../results/v0.9/bench_v9_qwen25_7b_external_showdown.json) |
+| **AMD RDNA 3 / CDNA** | `gfx1100`, `gfx90a`, `gfx942` | RX 7900 XTX 24 GB & W7900D 48 GB (ROCm 7.2) | 125B 38.61 tok/s (PPL 7.18); 185B 25.64 tok/s (PPL 4.01); H4 758.2 GB/s; `build_hip.sh` builds all 7 HIP libs incl. `libwarpbit_nemotron.so` | [`verify_amd_w7900d_turbo_v5.json`](../results/v0.6/verify_amd_w7900d_turbo_v5.json) |
+| **AMD RDNA 4** | `gfx1200`, `gfx1201` | RX 9070 XT 16 GB (ROCm 7.14) | F2-FastReg-v3 0.156 ms (1.90x vs rocBLAS); 1M scan 0.261 ms; H4 524.2 GB/s | [`verify_amd_rdna4_gfx1201.json`](../results/v0.6/verify_amd_rdna4_gfx1201.json) |
+| **Hygon DCU (Wave64)** | `gfx926`, `gfx928`, `gfx936` | Hygon DCU BW 64 GB (DTK 25.04 / HIP 6.1) | Open-source `build_hip.sh` builds all 7 `.so` incl. `libwarpbit_ep.so` & `libwarpbit_nemotron.so`; H4 556.2 GB/s | [`verify_hygon_dcu_gfx936.json`](../results/v0.6/verify_hygon_dcu_gfx936.json) |
 
 ---
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Universal AMD ROCm / Hygon DCU HIP Kernel Builder for WarpBit v0.6
+# Universal AMD ROCm / Hygon DCU HIP Kernel Builder for WarpBit v0.9
 # Supports:
-#   - Consumer AMD RDNA 3 (RX 7900 XTX / 7800 XT: gfx1100 / gfx1101)
+#   - Consumer AMD RDNA 3 (RX 7900 XTX / 7800 XT / W7900D: gfx1100 / gfx1101)
 #   - Consumer AMD RDNA 4 (RX 9070 XT / 9060 XT: gfx1201 / gfx1200)
 #   - Data-Center AMD CDNA (MI250X / MI300X / MI325X: gfx90a / gfx942)
 #   - Hygon DCU (gfx928 / gfx926)
@@ -57,6 +57,9 @@ echo "  Compiling warpbit_universal_ep.cu -> libwarpbit_ep.so"
 
 echo "  Compiling v08_outlier_guard.cu -> libwarpbit_v08.so"
 "${HIPCC}" ${FLAGS} "${SCRIPT_DIR}/v08_outlier_guard.cu" -o "${OUT_DIR}/libwarpbit_v08.so"
+
+echo "  Compiling nemotron_fast_kernels.cu -> libwarpbit_nemotron.so"
+"${HIPCC}" ${FLAGS} "${SCRIPT_DIR}/nemotron_fast_kernels.cu" -o "${OUT_DIR}/libwarpbit_nemotron.so"
 
 ls -lh "${OUT_DIR}"/libwarpbit_*.so
 echo "[WarpBit HIP build] SUCCESS (${ARCH})"

@@ -19,17 +19,18 @@ import sys
 from pathlib import Path
 
 os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
-sys.path.insert(0, "/mnt/d/antigravity/WarpBit")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
 
 import torch
 import torch.nn.functional as F
 
 
 def build_lib() -> ctypes.CDLL:
-    so_path = Path("/mnt/d/antigravity/WarpBit/warpbit/lib/libwarpbit_256s.so")
+    so_path = REPO_ROOT / "warpbit" / "lib" / "libwarpbit_256s.so"
     cmd = [
         "/usr/local/cuda/bin/nvcc", "-O3", "-arch=sm_86", "--shared", "-Xcompiler", "-fPIC",
-        "/mnt/d/antigravity/WarpBit/csrc/f2_256s_dualpipe.cu",
+        str(REPO_ROOT / "csrc" / "f2_256s_dualpipe.cu"),
         "-o", str(so_path),
     ]
     subprocess.check_call(cmd)
@@ -204,7 +205,9 @@ def main():
         "total_64l_2p5_gb_s": round(bytes_25 / (tot_25 / 1e3), 1),
         "layers": layer_stats,
     }
-    Path("/mnt/d/antigravity/WarpBit/output/bench_256s_dualpipe.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+    out_p = REPO_ROOT / "output" / "bench_256s_dualpipe.json"
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out_p.write_text(json.dumps(out, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
