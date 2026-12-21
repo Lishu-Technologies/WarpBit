@@ -61,6 +61,8 @@ def detect_checkpoint_format(model_dir: str | Path) -> str | None:
         except Exception:
             pass
         return "v6_f2"
+    if (p / "warpbit_h4_v09.safetensors.index.json").exists():
+        return "h4_v09"
     if (p / "h4_part1.safetensors").exists() and (p / "h4_part2.safetensors").exists():
         return "h4"
     if (p / "lm_head_h4.safetensors").exists() and (p / "layers" / "layer_00.safetensors").exists():
@@ -204,10 +206,16 @@ class WarpBitH4EmbedMethod:
         out = torch.empty((n_tok, self.k), device=input_.device, dtype=torch.float16)
         if n_tok > 0:
             stream = torch.cuda.current_stream().cuda_stream
-            lib.launch_h4_embed_fp16(
-                layer.h4_qr.data_ptr(), layer.h4_s.data_ptr(),
-                ids.data_ptr(), out.data_ptr(), n_tok, self.k, self.vocab, stream,
-            )
+            if hasattr(layer, "cone_mu") and hasattr(lib, "launch_h4_embed_decentered_fp16"):
+                lib.launch_h4_embed_decentered_fp16(
+                    layer.h4_qr.data_ptr(), layer.h4_s.data_ptr(), layer.cone_mu.data_ptr(),
+                    ids.data_ptr(), out.data_ptr(), n_tok, self.k, self.vocab, stream,
+                )
+            else:
+                lib.launch_h4_embed_fp16(
+                    layer.h4_qr.data_ptr(), layer.h4_s.data_ptr(),
+                    ids.data_ptr(), out.data_ptr(), n_tok, self.k, self.vocab, stream,
+                )
         return out.view(*input_.shape, self.k)
 
 
@@ -727,6 +735,133 @@ def _materialize_meta_tensors(model, target_device: torch.device, max_model_len:
                     mod._buffers["normalizer"].fill_(float(hsz) ** 0.5)
         if "layer_scalar" in mod._buffers and mod._buffers["layer_scalar"] is not None:
             mod._buffers["layer_scalar"].fill_(1.0)
+
+
+def _load_h4_v09_model(loader, vllm_config, model_config, prefix: str, h4_dir: Path):
+    """Load WarpBit v0.9.1 universal `qweight_u8 + scales` H4 checkpoint directly into vLLM 0.34+."""
+    t0 = time.perf_counter()
+    target_device = torch.device(vllm_config.device_config.device)
+    lib = get_h4_lib()
+
+    with _default_dtype(model_config.dtype):
+        with torch.device("meta"):
+            model = loader.create_model(
+                vllm_config=vllm_config, model_config=model_config, prefix=prefix
+            )
+
+    lm = model.language_model if hasattr(model, "language_model") else model
+    core = lm.model
+
+    idx = json.loads((h4_dir / "warpbit_h4_v09.safetensors.index.json").read_text(encoding="utf-8"))
+    wm: dict[str, str] = idx["weight_map"]
+    shard_handles = {
+        s: safe_open(h4_dir / s, framework="pt", device="cpu")
+        for s in sorted(set(wm.values()))
+    }
+
+    def get_t(key: str) -> torch.Tensor:
+        return shard_handles[wm[key]].get_tensor(key)
+
+    meta = json.loads((h4_dir / "warpbit_h4_meta.json").read_text(encoding="utf-8"))
+    use_f2_chirp = meta.get("rotation") in ("chirp128", "f2_chirp")
+
+    def pack_u8_to_tiled(prefixes: list[str]) -> tuple[torch.Tensor, torch.Tensor, int, int]:
+        qs = [get_t(f"{p}.qweight_u8") for p in prefixes]
+        ss = [get_t(f"{p}.scales") for p in prefixes]
+        q_u8 = torch.cat(qs, dim=0) if len(qs) > 1 else qs[0]
+        s_f16 = (torch.cat(ss, dim=0) if len(ss) > 1 else ss[0]).to(device=target_device, dtype=torch.float16).contiguous()
+        rows = int(q_u8.size(0))
+        k = int(q_u8.size(1)) * 2
+        groups = k // 128
+        qt = torch.empty((rows // 16, groups, 2, 32, 4), device=target_device, dtype=torch.int32)
+        stream = torch.cuda.current_stream(target_device).cuda_stream
+        chunk_r = 16384
+        for r0 in range(0, rows, chunk_r):
+            r1 = min(rows, r0 + chunk_r)
+            rc = r1 - r0
+            qu = q_u8[r0:r1].to(target_device, non_blocking=True)
+            q_i8 = torch.empty((rc, k), device=target_device, dtype=torch.int8)
+            q_i8[:, 0::2] = (qu & 0x0F).to(torch.int8) - 8
+            q_i8[:, 1::2] = ((qu >> 4) & 0x0F).to(torch.int8) - 8
+            lib.launch_h4_pack_tiled(q_i8.data_ptr(), qt[r0 // 16 : r1 // 16].data_ptr(), rc, k, stream)
+            del qu, q_i8
+        del qs, ss, q_u8
+        return qt, s_f16, rows, k
+
+    def attach_fused(mod, prefixes: list[str]):
+        qt, s, rows, k = pack_u8_to_tiled(prefixes)
+        if hasattr(mod, "weight"):
+            del mod._parameters["weight"]
+        mod.register_buffer("h4_qt", qt, persistent=False)
+        mod.register_buffer("h4_s", s, persistent=False)
+        mod.quant_method = WarpBitH4LinearMethod(rows, k, use_f2_chirp=use_f2_chirp)
+
+    # 1. Cone-Decentered Q4 embed_tokens
+    qr = get_t("model.embed_tokens.qweight_u8").to(device=target_device, non_blocking=True).contiguous()
+    es = get_t("model.embed_tokens.scales").to(device=target_device, dtype=torch.float16, non_blocking=True).contiguous()
+    embed = core.embed_tokens
+    if hasattr(embed, "weight"):
+        del embed._parameters["weight"]
+    embed.register_buffer("h4_qr", qr, persistent=False)
+    embed.register_buffer("h4_s", es, persistent=False)
+    if "model.embed_tokens.cone_mu" in wm:
+        mu = get_t("model.embed_tokens.cone_mu").to(device=target_device, dtype=torch.float16, non_blocking=True).contiguous()
+        embed.register_buffer("cone_mu", mu, persistent=False)
+    embed.quant_method = WarpBitH4EmbedMethod(int(qr.size(0)), int(qr.size(1) * 2))
+
+    # 2. Quantized lm_head
+    attach_fused(lm.lm_head, ["lm_head"])
+
+    # 3. Quantized transformer layer projections (auto-fusing QKV / Gate+Up / QKV+Z for vLLM)
+    consumed_prefixes: set[str] = {"model.embed_tokens", "lm_head"}
+    for i, layer in enumerate(core.layers):
+        lp = f"model.layers.{i}"
+        attach_fused(layer.mlp.gate_up_proj, [f"{lp}.mlp.gate_proj", f"{lp}.mlp.up_proj"])
+        attach_fused(layer.mlp.down_proj, [f"{lp}.mlp.down_proj"])
+        consumed_prefixes.update([f"{lp}.mlp.gate_proj", f"{lp}.mlp.up_proj", f"{lp}.mlp.down_proj"])
+
+        if hasattr(layer, "linear_attn") and layer.linear_attn is not None:
+            attach_fused(layer.linear_attn.in_proj_qkvz, [f"{lp}.linear_attn.in_proj_qkv", f"{lp}.linear_attn.in_proj_z"])
+            attach_fused(layer.linear_attn.out_proj, [f"{lp}.linear_attn.out_proj"])
+            consumed_prefixes.update([f"{lp}.linear_attn.in_proj_qkv", f"{lp}.linear_attn.in_proj_z", f"{lp}.linear_attn.out_proj"])
+        if hasattr(layer, "self_attn") and layer.self_attn is not None:
+            attach_fused(layer.self_attn.qkv_proj, [f"{lp}.self_attn.q_proj", f"{lp}.self_attn.k_proj", f"{lp}.self_attn.v_proj"])
+            attach_fused(layer.self_attn.o_proj, [f"{lp}.self_attn.o_proj"])
+            consumed_prefixes.update([f"{lp}.self_attn.q_proj", f"{lp}.self_attn.k_proj", f"{lp}.self_attn.v_proj", f"{lp}.self_attn.o_proj"])
+
+    _materialize_meta_tensors(model, target_device)
+
+    # 4. Load remaining lossless FP16/FP32 weights (norms, conv1d, A_log, dt_bias, in_proj_ba)
+    for i, layer in enumerate(core.layers):
+        lp = f"model.layers.{i}"
+        if hasattr(layer, "linear_attn") and layer.linear_attn is not None:
+            bk = f"{lp}.linear_attn.in_proj_b.weight"
+            ak = f"{lp}.linear_attn.in_proj_a.weight"
+            if bk in wm and ak in wm:
+                w_ba = torch.cat([get_t(bk), get_t(ak)], dim=0).to(device=target_device, dtype=model_config.dtype).contiguous()
+                layer.linear_attn.in_proj_ba.weight.data.copy_(w_ba)
+
+    small_weights = []
+    for k in wm:
+        if k.endswith((".qweight_u8", ".scales", ".cone_mu", ".in_proj_a.weight", ".in_proj_b.weight")):
+            continue
+        t = get_t(k)
+        if t.dtype != torch.float32:
+            t = t.to(model_config.dtype)
+        small_weights.append((k, t))
+    model.load_weights(small_weights)
+
+    shard_handles.clear()
+    gc.collect()
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    alloc_gb = torch.cuda.memory_allocated(target_device) / (1024 ** 3)
+    print(
+        f"[WarpBit v0.9 H4-G128] Loaded universal 4.125-bit model from {h4_dir.name} "
+        f"in {time.perf_counter() - t0:.2f}s | GPU weights={alloc_gb:.2f} GiB",
+        flush=True,
+    )
+    return model.eval()
 
 
 def _load_h4_model(loader, vllm_config, model_config, prefix: str, h4_dir: Path):
@@ -1555,6 +1690,8 @@ def install_vllm_patch() -> bool:
                 fmt = forced_fmt or detect_checkpoint_format(val)
                 if fmt == "h4":
                     return _load_h4_model(self, vllm_config, model_config, prefix, Path(val))
+                if fmt == "h4_v09":
+                    return _load_h4_v09_model(self, vllm_config, model_config, prefix, Path(val))
                 if fmt == "t25":
                     return _load_t25_model(self, vllm_config, model_config, prefix, Path(val))
                 if fmt == "t25_1024s":
@@ -1570,6 +1707,8 @@ def install_vllm_patch() -> bool:
             fmt = detect_checkpoint_format(model_path)
             if fmt == "h4":
                 return _load_h4_model(self, vllm_config, model_config, prefix, Path(model_path))
+            if fmt == "h4_v09":
+                return _load_h4_v09_model(self, vllm_config, model_config, prefix, Path(model_path))
             if fmt == "t25":
                 return _load_t25_model(self, vllm_config, model_config, prefix, Path(model_path))
             if fmt == "t25_1024s":

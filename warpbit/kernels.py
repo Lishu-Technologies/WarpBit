@@ -99,6 +99,10 @@ def get_h4_lib() -> ctypes.CDLL:
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
         ]
+        if hasattr(lib, "launch_h4_pack_tiled"):
+            lib.launch_h4_pack_tiled.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+            ]
         if hasattr(lib, "launch_h4_embed_decentered_fp16"):
             lib.launch_h4_embed_decentered_fp16.argtypes = [
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
