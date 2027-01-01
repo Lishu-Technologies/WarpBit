@@ -1,8 +1,9 @@
 # Model Card: Qwen3.8-27B (`WarpBit T-2.5b`)
 
-- **Modality / Architecture**: Text / Dense (`27B`)
-- **Format**: Single-file compressed GGUF (`12.70 GiB`)
+- **Modality / Architecture**: Text + Vision / Dense (`27B`)
+- **Format**: Compressed GGUF (`12.70 GiB`) + aligned companion vision tower `mmproj-Qwen3.8-27B-WarpBit-H-5.5b.gguf` (`308.35 MiB`)
 - **Download**:
+  - HuggingFace: https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-T-2.5b-GGUF
   - ModelScope: https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)
@@ -21,6 +22,7 @@
 | :--- | :--- | :---: |
 | WikiText-2 PPL | Full test set | `7.86` |
 | WikiText-2 PPL | `8 x 2048` window | `6.39` |
+| Vision (`mmproj`) E2E VLM | 4-task suite (OCR / chart / count / spatial) | `4/4` exact match vs BF16 (`top1 = 98.96%`) |
 
 ## Upstream License Notice
 Please comply with the original upstream Qwen model license and the terms listed on the model repository page.
