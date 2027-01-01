@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "warpbit-runtime"
-version = "1.0.0"
+version = "1.1.0"
 description = "Lightweight Apache-2.0 runtime loader, C-ABI header, framework adapters, and self-verification tools for WarpBit compressed models across consumer NVIDIA CUDA and AMD ROCm GPUs."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -38,10 +38,13 @@ dependencies = [
 [project.optional-dependencies]
 torch = ["torch>=2.4"]
 dit = ["torch>=2.4", "diffusers>=0.32", "accelerate>=1.0", "safetensors>=0.4"]
+llm = ["torch>=2.4", "transformers>=5.0", "fastapi>=0.115", "uvicorn>=0.30", "tiktoken>=0.7"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [project.scripts]
 warpbit-verify = "warpbit_runtime.verify:main"
+warpbit-chat = "warpbit_runtime.chat_cli:main_chat"
+warpbit-serve = "warpbit_runtime.chat_cli:main_serve"
 
 [project.urls]
 Homepage = "https://lishudijun.com/"

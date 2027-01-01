@@ -54,7 +54,7 @@ class WbTier(IntEnum):
 
 RELEASE_BASE_URL = os.environ.get(
     "WARPBIT_RELEASE_BASE_URL",
-    "https://github.com/Lishu-Technologies/WarpBit/releases/download/v1.0.0",
+    "https://github.com/Lishu-Technologies/WarpBit/releases/download/v1.1.0",
 ).rstrip("/")
 
 SUPPORTED_ARCHES: Dict[str, str] = {
@@ -515,6 +515,154 @@ class ConsumerRuntime:
             fn.argtypes = tune_args
             fn.restype = ctypes.c_int32
 
+        # v1.1.0 opaque LLM engine C-ABI extensions (bound when present in binary)
+        self._has_llm_ext = hasattr(lib, "wb_c_weight_create")
+        if self._has_llm_ext:
+            lib.wb_c_ctx_set_default_rlut16.argtypes = [ctypes.c_void_p]
+            lib.wb_c_ctx_set_default_rlut16.restype = ctypes.c_int32
+
+            lib.wb_c_llm_selftest.argtypes = []
+            lib.wb_c_llm_selftest.restype = ctypes.c_int
+
+            lib.wb_c_weight_create.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_size_t,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+            ]
+            lib.wb_c_weight_create.restype = ctypes.c_void_p
+
+            lib.wb_c_weight_destroy.argtypes = [ctypes.c_void_p]
+            lib.wb_c_weight_destroy.restype = None
+
+            lib.wb_c_weight_linear.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+            ]
+            lib.wb_c_weight_linear.restype = ctypes.c_int32
+
+            lib.wb_c_moe_create.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+            ]
+            lib.wb_c_moe_create.restype = ctypes.c_void_p
+
+            lib.wb_c_moe_destroy.argtypes = [ctypes.c_void_p]
+            lib.wb_c_moe_destroy.restype = None
+
+            lib.wb_c_moe_forward.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+            ]
+            lib.wb_c_moe_forward.restype = ctypes.c_int32
+
+            lib.wb_c_table_create.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int64,
+                ctypes.c_void_p,
+            ]
+            lib.wb_c_table_create.restype = ctypes.c_void_p
+
+            lib.wb_c_table_destroy.argtypes = [ctypes.c_void_p]
+            lib.wb_c_table_destroy.restype = None
+
+            lib.wb_c_table_lookup_f32.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+            ]
+            lib.wb_c_table_lookup_f32.restype = ctypes.c_int32
+
+            lib.wb_c_causal_conv1d_fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+            ]
+            lib.wb_c_causal_conv1d_fn.restype = ctypes.c_int32
+
+            lib.wb_c_causal_conv1d_update.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+            ]
+            lib.wb_c_causal_conv1d_update.restype = ctypes.c_int32
+
+            lib.wb_c_gdn_forward.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+                ctypes.c_int32,
+            ]
+            lib.wb_c_gdn_forward.restype = ctypes.c_int32
+
     def _require_ctx(self) -> ctypes.c_void_p:
         _demand(self._ctx is not None, "ConsumerRuntime context has not been initialized or was closed.")
         return self._ctx  # type: ignore[return-value]
@@ -534,6 +682,291 @@ class ConsumerRuntime:
         rc = int(self._lib.wb_op_selftest())
         _demand(rc == 0, f"wb_op_selftest() failed with rc={rc}")
         return rc
+
+    def require_llm_ext(self) -> None:
+        _demand(
+            bool(getattr(self, "_has_llm_ext", False)),
+            "Loaded native binary does not include v1.1.0 LLM engine symbols. "
+            "Update your prebuilt runtime binary from GitHub Releases v1.1.0+.",
+        )
+
+    def llm_selftest(self) -> int:
+        self.require_llm_ext()
+        rc = int(self._lib.wb_c_llm_selftest())
+        _demand(rc == 0, f"wb_c_llm_selftest() failed with rc={rc}")
+        return rc
+
+    def set_default_rlut16(self) -> None:
+        self.require_llm_ext()
+        rc = int(self._lib.wb_c_ctx_set_default_rlut16(self._require_ctx()))
+        _demand(rc == WbStatus.OK, f"wb_c_ctx_set_default_rlut16 failed with rc={rc}")
+
+    def weight_create(
+        self,
+        ggml_tid: int,
+        raw_ptr: int,
+        n_bytes: int,
+        out_features: int,
+        in_features: int,
+        rot_b: int,
+        rs_host_ptr: int = 0,
+    ) -> int:
+        self.require_llm_ext()
+        h = self._lib.wb_c_weight_create(
+            self._require_ctx(),
+            int(ggml_tid),
+            ctypes.c_void_p(raw_ptr),
+            ctypes.c_size_t(n_bytes),
+            int(out_features),
+            int(in_features),
+            int(rot_b),
+            ctypes.c_void_p(rs_host_ptr) if rs_host_ptr else None,
+        )
+        _demand(bool(h), f"wb_c_weight_create failed (tid={ggml_tid}, shape=({out_features},{in_features}))")
+        return int(h)
+
+    def weight_destroy(self, handle: int) -> None:
+        if handle and getattr(self, "_has_llm_ext", False):
+            self._lib.wb_c_weight_destroy(ctypes.c_void_p(handle))
+
+    def weight_linear_ptrs(
+        self,
+        dtype: WbDtype,
+        handle: int,
+        x_ptr: int,
+        bias_ptr: int,
+        y_ptr: int,
+        m: int,
+    ) -> None:
+        rc = int(
+            self._lib.wb_c_weight_linear(
+                self._require_ctx(),
+                int(dtype),
+                ctypes.c_void_p(handle),
+                ctypes.c_void_p(x_ptr),
+                ctypes.c_void_p(bias_ptr) if bias_ptr else None,
+                ctypes.c_void_p(y_ptr),
+                int(m),
+            )
+        )
+        _demand(rc == WbStatus.OK, f"wb_c_weight_linear failed with rc={rc}")
+
+    def moe_create(
+        self,
+        num_experts: int,
+        d_ff: int,
+        d_in: int,
+        gu_rot_b: int,
+        dn_rot_b: int,
+        rs_gu_ptr: int,
+        rs_dn_ptr: int,
+        gu_tiers_ptr: int,
+        dn_tiers_ptr: int,
+        gu_order_ptr: int,
+        dn_order_ptr: int,
+        n_shards: int,
+        shard_roles_ptr: int,
+        shard_tids_ptr: int,
+        shard_counts_ptr: int,
+        shard_host_ptrs_ptr: int,
+        shard_byte_lens_ptr: int,
+    ) -> int:
+        self.require_llm_ext()
+        h = self._lib.wb_c_moe_create(
+            self._require_ctx(),
+            int(num_experts),
+            int(d_ff),
+            int(d_in),
+            int(gu_rot_b),
+            int(dn_rot_b),
+            ctypes.c_void_p(rs_gu_ptr) if rs_gu_ptr else None,
+            ctypes.c_void_p(rs_dn_ptr) if rs_dn_ptr else None,
+            ctypes.c_void_p(gu_tiers_ptr),
+            ctypes.c_void_p(dn_tiers_ptr),
+            ctypes.c_void_p(gu_order_ptr),
+            ctypes.c_void_p(dn_order_ptr),
+            int(n_shards),
+            ctypes.c_void_p(shard_roles_ptr),
+            ctypes.c_void_p(shard_tids_ptr),
+            ctypes.c_void_p(shard_counts_ptr),
+            ctypes.c_void_p(shard_host_ptrs_ptr),
+            ctypes.c_void_p(shard_byte_lens_ptr),
+        )
+        _demand(bool(h), f"wb_c_moe_create failed (num_experts={num_experts}, d_ff={d_ff}, d_in={d_in})")
+        return int(h)
+
+    def moe_destroy(self, handle: int) -> None:
+        if handle and getattr(self, "_has_llm_ext", False):
+            self._lib.wb_c_moe_destroy(ctypes.c_void_p(handle))
+
+    def moe_forward_ptrs(
+        self,
+        dtype: WbDtype,
+        handle: int,
+        t_tokens: int,
+        top_k: int,
+        x_ptr: int,
+        top_k_idx_ptr: int,
+        top_k_w_ptr: int,
+        y_ptr: int,
+    ) -> None:
+        rc = int(
+            self._lib.wb_c_moe_forward(
+                self._require_ctx(),
+                int(dtype),
+                ctypes.c_void_p(handle),
+                int(t_tokens),
+                int(top_k),
+                ctypes.c_void_p(x_ptr),
+                ctypes.c_void_p(top_k_idx_ptr),
+                ctypes.c_void_p(top_k_w_ptr),
+                ctypes.c_void_p(y_ptr),
+            )
+        )
+        _demand(rc == WbStatus.OK, f"wb_c_moe_forward failed with rc={rc}")
+
+    def table_create(
+        self,
+        rows_per_shard: int,
+        n_shards: int,
+        shard_tids_ptr: int,
+        shard_ptrs_ptr: int,
+        shard_rows_ptr: int,
+        hot_ids_ptr: int,
+        n_hot: int,
+        hot_h8_ptr: int,
+    ) -> int:
+        self.require_llm_ext()
+        h = self._lib.wb_c_table_create(
+            self._require_ctx(),
+            int(rows_per_shard),
+            int(n_shards),
+            ctypes.c_void_p(shard_tids_ptr),
+            ctypes.c_void_p(shard_ptrs_ptr),
+            ctypes.c_void_p(shard_rows_ptr),
+            ctypes.c_void_p(hot_ids_ptr) if hot_ids_ptr else None,
+            ctypes.c_int64(n_hot),
+            ctypes.c_void_p(hot_h8_ptr) if hot_h8_ptr else None,
+        )
+        _demand(bool(h), f"wb_c_table_create failed (n_shards={n_shards})")
+        return int(h)
+
+    def table_destroy(self, handle: int) -> None:
+        if handle and getattr(self, "_has_llm_ext", False):
+            self._lib.wb_c_table_destroy(ctypes.c_void_p(handle))
+
+    def table_lookup_f32_ptrs(self, handle: int, flat_ids_ptr: int, count: int, out_f32_ptr: int) -> None:
+        rc = int(
+            self._lib.wb_c_table_lookup_f32(
+                ctypes.c_void_p(handle),
+                ctypes.c_void_p(flat_ids_ptr),
+                int(count),
+                ctypes.c_void_p(out_f32_ptr),
+            )
+        )
+        _demand(rc == WbStatus.OK, f"wb_c_table_lookup_f32 failed with rc={rc}")
+
+    def causal_conv1d_fn_ptrs(
+        self,
+        dtype: WbDtype,
+        x_ptr: int,
+        w_ptr: int,
+        b_ptr: int,
+        out_ptr: int,
+        batch: int,
+        channels: int,
+        length: int,
+        kernel: int,
+        apply_silu: bool,
+    ) -> None:
+        rc = int(
+            self._lib.wb_c_causal_conv1d_fn(
+                self._require_ctx(),
+                int(dtype),
+                ctypes.c_void_p(x_ptr),
+                ctypes.c_void_p(w_ptr),
+                ctypes.c_void_p(b_ptr) if b_ptr else None,
+                ctypes.c_void_p(out_ptr),
+                int(batch),
+                int(channels),
+                int(length),
+                int(kernel),
+                1 if apply_silu else 0,
+            )
+        )
+        _demand(rc == WbStatus.OK, f"wb_c_causal_conv1d_fn failed with rc={rc}")
+
+    def causal_conv1d_update_ptrs(
+        self,
+        dtype: WbDtype,
+        x_ptr: int,
+        state_ptr: int,
+        w_ptr: int,
+        b_ptr: int,
+        out_ptr: int,
+        batch: int,
+        channels: int,
+        steps: int,
+        kernel: int,
+        apply_silu: bool,
+    ) -> None:
+        rc = int(
+            self._lib.wb_c_causal_conv1d_update(
+                self._require_ctx(),
+                int(dtype),
+                ctypes.c_void_p(x_ptr),
+                ctypes.c_void_p(state_ptr),
+                ctypes.c_void_p(w_ptr),
+                ctypes.c_void_p(b_ptr) if b_ptr else None,
+                ctypes.c_void_p(out_ptr),
+                int(batch),
+                int(channels),
+                int(steps),
+                int(kernel),
+                1 if apply_silu else 0,
+            )
+        )
+        _demand(rc == WbStatus.OK, f"wb_c_causal_conv1d_update failed with rc={rc}")
+
+    def gdn_forward_ptrs(
+        self,
+        dtype: WbDtype,
+        q_ptr: int,
+        k_ptr: int,
+        v_ptr: int,
+        g_ptr: int,
+        beta_ptr: int,
+        state_io_ptr: int,
+        out_ptr: int,
+        batch: int,
+        seq_len: int,
+        h_k: int,
+        h_v: int,
+        d_k: int,
+        d_v: int,
+        use_qk_l2norm: bool,
+    ) -> None:
+        rc = int(
+            self._lib.wb_c_gdn_forward(
+                self._require_ctx(),
+                int(dtype),
+                ctypes.c_void_p(q_ptr),
+                ctypes.c_void_p(k_ptr),
+                ctypes.c_void_p(v_ptr),
+                ctypes.c_void_p(g_ptr),
+                ctypes.c_void_p(beta_ptr),
+                ctypes.c_void_p(state_io_ptr),
+                ctypes.c_void_p(out_ptr),
+                int(batch),
+                int(seq_len),
+                int(h_k),
+                int(h_v),
+                int(d_k),
+                int(d_v),
+                1 if use_qk_l2norm else 0,
+            )
+        )
+        _demand(rc == WbStatus.OK, f"wb_c_gdn_forward failed with rc={rc}")
 
     def set_stream(self, stream_ptr: int) -> None:
         rc = int(self._lib.wb_c_ctx_set_stream(self._require_ctx(), ctypes.c_void_p(stream_ptr)))

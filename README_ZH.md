@@ -89,12 +89,22 @@ git clone https://github.com/Lishu-Technologies/WarpBit.git ComfyUI-WarpBit
 2. 从上方模型卡下载现成工作流 `.json`（覆盖 `Wan2.2`、`Z-Image-Turbo`、`ACE-Step`），直接拖进 ComfyUI 画布点击 **Queue Prompt** 即可出片。
 3. 首次加载时 `WarpBitLoaderGGUF` 会自动识别系统与显卡（Windows / Linux · NVIDIA / AMD）并下载经 SHA-256 校验的原生运行库。
 
-### 方式二 · Python 适配层与独立验真
+### 方式二 · 本地大模型对话与 OpenAI 兼容服务（`warpbit-chat` / `warpbit-serve`）
+
+在 Windows 与 Linux 的 NVIDIA / AMD 消费级显卡上直接运行 `Qwen3.8-27B`（**12 GB 显卡自动将词表放 CPU 内存即可流畅运行**）或 `Qwen4-35B-A3B`——**免装 `fla`、免装 `causal-conv1d`、零 C++ 编译**：
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
-cd WarpBit && pip install -e .
+cd WarpBit && pip install -e ".[llm]"
+
+# 终端对话（首次运行自动拉取 SHA-256 校验的 v1.1.0 原生运行库）
+warpbit-chat --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf
+
+# 或一键启动本地 OpenAI 兼容接口（/v1/chat/completions）
+warpbit-serve --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf --port 8000
 ```
+
+### 方式三 · Python 适配层与独立验真
 
 ```python
 from warpbit_runtime import ConsumerRuntime
@@ -103,6 +113,7 @@ with ConsumerRuntime() as rt:  # 自动识别显卡并加载对应原生运行�
     info = rt.device_info()
     print(f"当前显卡: {info.device_name} ({info.backend})")
     rt.selftest()
+    rt.llm_selftest()
 ```
 
 在自己的显卡上独立核对精度与带宽表现：

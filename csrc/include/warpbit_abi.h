@@ -54,8 +54,11 @@ typedef enum wb_c_tier_e {
     WB_TIER_T3B2 = 7
 } wb_c_tier_t;
 
-/* Opaque runtime execution context (owns static scratch buffers & BLAS handle) */
-typedef struct wb_c_ctx_t wb_c_ctx_t;
+/* Opaque runtime handles (internal layouts are encapsulated inside the binary) */
+typedef struct wb_c_ctx_t    wb_c_ctx_t;
+typedef struct wb_c_weight_t wb_c_weight_t;
+typedef struct wb_c_moe_t    wb_c_moe_t;
+typedef struct wb_c_table_t  wb_c_table_t;
 
 /* Active GPU properties queried from the native runtime */
 typedef struct wb_c_dev_info_t {
@@ -106,6 +109,7 @@ int32_t wb_c_ctx_set_trellis_codebooks(
     const float* h_cb_t3b2_2048,
     const float* h_rlut16
 );
+int32_t wb_c_ctx_set_default_rlut16(wb_c_ctx_t* ctx);
 
 /* Telemetry counters */
 void wb_c_ctx_reset_telemetry(wb_c_ctx_t* ctx);
@@ -155,6 +159,100 @@ int32_t wb_c_trellis_linear(
 /* Built-in hardware verification & roofline autotune */
 double  wb_op_measure_stream_gbps(size_t bytes_per_buf);
 int     wb_op_selftest(void);
+int     wb_c_llm_selftest(void);
+
+/* Opaque compressed LLM linear / MoE / table handles & native GDN primitives (v1.1) */
+wb_c_weight_t* wb_c_weight_create(
+    wb_c_ctx_t*  ctx,
+    int32_t      ggml_tid,
+    const void*  raw_host_bytes,
+    size_t       n_bytes,
+    int32_t      out_features,
+    int32_t      in_features,
+    int32_t      rot_B,
+    const float* rs_host_f32
+);
+void    wb_c_weight_destroy(wb_c_weight_t* w);
+int32_t wb_c_weight_linear(
+    wb_c_ctx_t*          ctx,
+    int32_t              dtype,
+    const wb_c_weight_t* w,
+    const void*          x_in,
+    const void*          bias_in,
+    void*                y_out,
+    int32_t              M
+);
+
+wb_c_moe_t* wb_c_moe_create(
+    wb_c_ctx_t*        ctx,
+    int32_t            num_experts,
+    int32_t            d_ff,
+    int32_t            d_in,
+    int32_t            gu_rot_B,
+    int32_t            dn_rot_B,
+    const float*       rs_gu_host_f32,
+    const float*       rs_dn_host_f32,
+    const int32_t*     gu_tiers_ggml,
+    const int32_t*     dn_tiers_ggml,
+    const int32_t*     gu_order_host,
+    const int32_t*     dn_order_host,
+    int32_t            n_shards,
+    const int32_t*     shard_roles,
+    const int32_t*     shard_tids,
+    const int32_t*     shard_counts,
+    const void* const* shard_host_ptrs,
+    const size_t*      shard_byte_lens
+);
+void    wb_c_moe_destroy(wb_c_moe_t* m);
+int32_t wb_c_moe_forward(
+    wb_c_ctx_t*       ctx,
+    int32_t           dtype,
+    const wb_c_moe_t* m,
+    int32_t           T,
+    int32_t           top_k,
+    const void*       x_in,
+    const int32_t*    top_k_idx_dev,
+    const float*      top_k_w_dev,
+    void*             y_out
+);
+
+wb_c_table_t* wb_c_table_create(
+    wb_c_ctx_t*        ctx,
+    int32_t            rows_per_shard,
+    int32_t            n_shards,
+    const int32_t*     shard_tids,
+    const void* const* shard_mmap_ptrs,
+    const int32_t*     shard_rows,
+    const int64_t*     hot_ids_sorted,
+    int64_t            n_hot,
+    const void*        hot_h8_mmap_ptr
+);
+void    wb_c_table_destroy(wb_c_table_t* t);
+int32_t wb_c_table_lookup_f32(
+    const wb_c_table_t* t,
+    const int64_t*      flat_ids_host,
+    int32_t             count,
+    float*              out_host_f32
+);
+
+int32_t wb_c_causal_conv1d_fn(
+    wb_c_ctx_t* ctx, int32_t dtype,
+    const void* x, const void* weight, const void* bias, void* out,
+    int32_t B, int32_t C, int32_t L, int32_t K, int32_t apply_silu
+);
+int32_t wb_c_causal_conv1d_update(
+    wb_c_ctx_t* ctx, int32_t dtype,
+    const void* x, void* state, const void* weight, const void* bias, void* out,
+    int32_t B, int32_t C, int32_t S, int32_t K, int32_t apply_silu
+);
+int32_t wb_c_gdn_forward(
+    wb_c_ctx_t* ctx, int32_t dtype,
+    const void* q, const void* k, const void* v,
+    const float* g, const void* beta,
+    float* state_io, void* out,
+    int32_t B, int32_t T, int32_t H_k, int32_t H_v,
+    int32_t D_k, int32_t D_v, int32_t use_qk_l2norm
+);
 
 int32_t wb_c_autotune_dequant_g32(
     wb_c_ctx_t*      ctx,

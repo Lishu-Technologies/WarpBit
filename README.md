@@ -89,12 +89,22 @@ git clone https://github.com/Lishu-Technologies/WarpBit.git ComfyUI-WarpBit
 2. Drag the ready-made workflow `.json` from any model card above (`Wan2.2`, `Z-Image-Turbo`, or `ACE-Step`) onto the ComfyUI canvas and click **Queue Prompt**.
 3. On first load, `WarpBitLoaderGGUF` automatically downloads and verifies the native binary for your OS & GPU (Windows / Linux · NVIDIA / AMD).
 
-### Option 2 · Python Adapter & Independent Verification
+### Option 2 · Local LLM Chat & OpenAI-Compatible API (`warpbit-chat` / `warpbit-serve`)
+
+Run `Qwen3.8-27B` (fits **12 GB GPUs** via automatic CPU vocab placement) or `Qwen4-35B-A3B` directly on Windows & Linux NVIDIA/AMD GPUs — **zero `fla`, `causal-conv1d`, or C++ compilation required**:
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
-cd WarpBit && pip install -e .
+cd WarpBit && pip install -e ".[llm]"
+
+# Interactive terminal chat (auto-downloads SHA-256 verified v1.1.0 native runtime)
+warpbit-chat --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf
+
+# Or launch a local OpenAI-compatible HTTP server (/v1/chat/completions)
+warpbit-serve --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf --port 8000
 ```
+
+### Option 3 · Python Adapter & Independent Verification
 
 ```python
 from warpbit_runtime import ConsumerRuntime
@@ -103,6 +113,7 @@ with ConsumerRuntime() as rt:  # auto-detects GPU and fetches matching binary
     info = rt.device_info()
     print(f"Active GPU: {info.device_name} ({info.backend})")
     rt.selftest()
+    rt.llm_selftest()
 ```
 
 Verify parity and effective speed directly on your own GPU:
