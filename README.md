@@ -28,11 +28,11 @@ All model-level speed and memory figures below were measured directly on an **NV
 
 | Model | Runtime Requirements | Measured Performance (L4) | Quality Reference | Download |
 | :--- | :--- | :--- | :--- | :--- |
-| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-HT-3.25b.md)** (`HT-3.25b`)<br>*Text + Vision / MoE* | File: `25.20 GiB` + `480 MiB` `mmproj`<br>Peak VRAM: `15.74 GiB` + `~10.1 GiB` host RAM | Decode (`M=1`, CUDA Graph): **`27.07 tok/s`**<br>Prefill (`2048`): **`1,493.3 tok/s`** | GSM8K `92.5%` · HumanEval `84.15%`<br>ARC-C `59.98%` · GPQA-D `41.41%`<br>MMLU-Pro `46.90%` · WT2 PPL `7.70` | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF)<br>[ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
-| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-T-2.5b.md)** (`T-2.5b`)<br>*Text + Vision / Dense* | File: `12.70 GiB` + `308 MiB` `mmproj`<br>Peak VRAM: `13.28 GiB` (fits 16 GB GPUs) | Decode (`M=1`, CUDA Graph): **`14.76 tok/s`** (`68.3%` E2E bandwidth)<br>Prefill (`2048`): **`669.4 tok/s`** | WikiText-2 PPL `7.86` (full)<br>`6.39` (8×2048) · VLM `4/4` exact match | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-T-2.5b-GGUF)<br>[ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
-| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-HT-3.85b.md)** (`HT-3.85b`)<br>*Video / Dual-Expert DiT* | Files: `7.40 + 6.01 = 13.41 GiB`<br>Dual 14B + Dual LoRA resident: `14.87 GiB`<br>480P×49f peak: `18.96 GiB` (single-expert: `12.37 GiB`) | 480P×49f (8 steps, dual-resident): **`26.7s / 27.1s`** per step<br>480P×81f (single): `48.95s/step`<br>720P×49f (single): `78.89s/step` | Reload diff `0.0`; supports zero-merge runtime 8-step LoRA | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-GGUF) |
-| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-H-6.5b.md)** (`H-6.5b`)<br>*Image / DiT* | File: `4.80 GiB`<br>DiT VRAM: `4.84 GiB` (`-57.8%` vs BF16)<br>Full pipe peak: `13.04 GiB` (vs `19.77 GiB` BF16) | 1024×1024 (9 steps): **`14.65s`** (`96.0%` of BF16)<br>2048×1024 (9 steps): **`30.40s`** (`98.9%` of BF16) | Same-seed latent cosine vs BF16: **`0.971`**<br>Reload diff `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-GGUF) |
-| **[ACE-Step 1.5 XL Turbo](model_cards/ACE-Step-1.5-XL-Turbo-H-7.35b.md)** (`H-7.35b`)<br>*Audio / DiT* | File: `3.67 GiB`<br>Peak VRAM: `3.70 GiB` (`-52.6%` vs BF16) | 20s stereo (8 steps): **`111.9 ms/step`** (`0.90s` total, `78.4%` of BF16) | Same-seed latent cosine vs BF16: **`0.978`**<br>Reload diff `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-GGUF) |
+| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)** (`3.25b`)<br>*Text + Vision / MoE* | File: `25.20 GiB` + `480 MiB` `mmproj`<br>Peak VRAM: `15.74 GiB` + `~10.1 GiB` host RAM | Decode (`M=1`, CUDA Graph): **`27.07 tok/s`**<br>Prefill (`2048`): **`1,493.3 tok/s`** | GSM8K `92.5%` · HumanEval `84.15%`<br>ARC-C `59.98%` · GPQA-D `41.41%`<br>MMLU-Pro `46.90%` · WT2 PPL `7.70` | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF)<br>[ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
+| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)** (`2.5b`)<br>*Text + Vision / Dense* | File: `12.70 GiB` + `308 MiB` `mmproj`<br>Peak VRAM: `13.28 GiB` (fits 16 GB GPUs) | Decode (`M=1`, CUDA Graph): **`14.76 tok/s`** (`68.3%` E2E bandwidth)<br>Prefill (`2048`): **`669.4 tok/s`** | WikiText-2 PPL `7.86` (full)<br>`6.39` (8×2048) · VLM `4/4` exact match | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF)<br>[ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)** (`4b`)<br>*Video / Dual-Expert DiT* | Files: `7.40 + 6.01 = 13.41 GiB`<br>Dual 14B + Dual LoRA resident: `14.87 GiB`<br>480P×49f peak: `18.96 GiB` (single-expert: `12.37 GiB`) | 480P×49f (8 steps, dual-resident): **`26.7s / 27.1s`** per step<br>480P×81f (single): `48.95s/step`<br>720P×49f (single): `78.89s/step` | Reload diff `0.0`; ComfyUI 1-click workflow + zero-merge 8-step LoRA | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
+| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)** (`6.5b`)<br>*Image / DiT* | File: `4.80 GiB`<br>DiT VRAM: `4.84 GiB` (`-57.8%` vs BF16)<br>Full pipe peak: `13.04 GiB` (vs `19.77 GiB` BF16) | 1024×1024 (9 steps): **`14.65s`** (`96.0%` of BF16)<br>2048×1024 (9 steps): **`30.40s`** (`98.9%` of BF16) | Same-seed latent cosine vs BF16: **`0.971`**<br>Reload diff `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
+| **[ACE-Step 1.5 XL Turbo](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)** (`7.35b`)<br>*Audio / DiT* | File: `3.67 GiB`<br>Peak VRAM: `3.70 GiB` (`-52.6%` vs BF16) | 20s stereo (8 steps): **`111.9 ms/step`** (`0.90s` total, `78.4%` of BF16) | Same-seed latent cosine vs BF16: **`0.978`**<br>Reload diff `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
 
 > **Note on evaluation scope**: For `Qwen4-35B-A3B`, `ARC-Challenge` (1,172), `GPQA-Diamond` (198), and `HumanEval` (164) are full-set runs; `GSM8K` (200) and `MMLU-Pro` (420) are fixed-subset runs executed via `lm-evaluation-harness`.
 
@@ -55,7 +55,16 @@ Prebuilt native runtime libraries (`libwarpbit_consumer_<arch>.so`, distributed 
 
 ## Quick Start & Self-Verification
 
-### 1. Install the Lightweight Runtime Adapter
+### 1. ComfyUI 1-Click Deployment (Windows & Linux · NVIDIA & AMD)
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/Lishu-Technologies/WarpBit.git ComfyUI-WarpBit
+```
+
+Restart ComfyUI, place any WarpBit `.gguf` diffusion checkpoint in `ComfyUI/models/unet/`, and use **`WarpBit GGUF Diffusion Loader`** (`WarpBitLoaderGGUF`) + **`WarpBit Zero-Merge Runtime LoRA`** (`WarpBitRuntimeLoRALoader`). On first launch, the node automatically detects your GPU (NVIDIA RTX 20/30/40/50 or AMD RX 7000/9000) and downloads the SHA-256 verified native binary (`warpbit_consumer_cuda_win64.dll` / `warpbit_consumer_hip_win64.dll` on Windows, or `libwarpbit_consumer_<arch>.so` on Linux/WSL2) from [GitHub Releases](https://github.com/Lishu-Technologies/WarpBit/releases) into `~/.cache/warpbit/lib/`.
+
+### 2. Python Runtime & Self-Verification
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
@@ -63,32 +72,28 @@ cd WarpBit
 pip install -e .
 ```
 
-Download the matching prebuilt `libwarpbit_consumer_<arch>.so` for your GPU from [GitHub Releases](https://github.com/Lishu-Technologies/WarpBit/releases) and place it in `~/.cache/warpbit/lib/` (or pass `--lib /path/to/libwarpbit_consumer_<arch>.so` or set `WARPBIT_NATIVE_LIB`).
-
-Supported environments: Linux / Windows (WSL2), NVIDIA CUDA 12.x (`sm_75` / `sm_86` / `sm_89` / `sm_120`) or AMD ROCm 7.2+ (`gfx1100` / `gfx1201`), Python 3.10+.
-
-### 2. Minimal Usage Example
+Supported environments: **Windows x64** (`warpbit_consumer_cuda_win64.dll` for CUDA 12.x / `warpbit_consumer_hip_win64.dll` for AMD HIP 6.4+) and **Linux / WSL2** (`libwarpbit_consumer_<arch>.so` for CUDA 12.x or ROCm 7.2+), Python 3.10+.
 
 ```python
 from warpbit_runtime import ConsumerRuntime
 
-# Auto-detects GPU architecture and loads the matching native runtime library
+# Auto-detects GPU architecture and loads (or auto-downloads) the matching native runtime
 with ConsumerRuntime() as rt:
     info = rt.device_info()
     print(f"Active GPU: {info.device_name} ({info.arch_name}, bf16={info.has_bf16})")
     rt.selftest()
 ```
 
-For `PyTorch`, `Diffusers`, `ComfyUI`, and `GGUF` metadata inspection, see [`python/warpbit_runtime/adapters.py`](python/warpbit_runtime/adapters.py) and [`csrc/include/warpbit_abi.h`](csrc/include/warpbit_abi.h).
+For `PyTorch`, `Diffusers`, `ComfyUI`, and `GGUF` metadata inspection, see [`comfyui_warpbit/nodes.py`](comfyui_warpbit/nodes.py), [`python/warpbit_runtime/gguf_loader.py`](python/warpbit_runtime/gguf_loader.py), and [`csrc/include/warpbit_abi.h`](csrc/include/warpbit_abi.h).
 
 ### 3. Self-Verification
 
 Run the verification script directly on your own GPU to confirm native kernel parity, effective bandwidth relative to STREAM, telemetry counters, and GGUF header metadata:
 
 ```bash
-warpbit-verify --lib /path/to/libwarpbit_consumer_<arch>.so --check-bandwidth --json report.json
-# Optional: also inspect a local WarpBit GGUF checkpoint
-warpbit-verify --model /path/to/model.gguf --lib /path/to/libwarpbit_consumer_<arch>.so
+warpbit-verify --check-bandwidth --json report.json
+# Optional: specify a local binary or inspect a WarpBit GGUF checkpoint
+warpbit-verify --model /path/to/model.gguf --lib /path/to/runtime_binary
 ```
 
 The verification script reports:

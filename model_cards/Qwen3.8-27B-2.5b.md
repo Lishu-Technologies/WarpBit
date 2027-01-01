@@ -1,9 +1,9 @@
-# Model Card: Qwen3.8-27B (`WarpBit T-2.5b`)
+# Model Card: Qwen3.8-27B (`WarpBit 2.5b`)
 
 - **Modality / Architecture**: Text + Vision / Dense (`27B`)
-- **Format**: Compressed GGUF (`12.70 GiB`) + aligned companion vision tower `mmproj-Qwen3.8-27B-WarpBit-H-5.5b.gguf` (`308.35 MiB`)
+- **Format**: Compressed GGUF (`12.70 GiB`) + aligned companion vision tower (`308.35 MiB` `mmproj`)
 - **Download**:
-  - HuggingFace: https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-T-2.5b-GGUF
+  - HuggingFace: https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF
   - ModelScope: https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)

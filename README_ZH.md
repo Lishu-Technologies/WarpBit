@@ -28,11 +28,11 @@ WarpBit 提供紧凑的单文件 GGUF 压缩模型，以及 Apache-2.0 轻量推
 
 | 模型 | 运行要求 | 实测表现（NVIDIA L4） | 质量参考 | 获取方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-HT-3.25b.md)** (`HT-3.25b`)<br>*文本 + 视觉 / MoE* | 文件大小：`25.20 GiB` + `480 MiB` 视觉塔<br>峰值显存：`15.74 GiB` + 约 `10.1 GiB` 内存 | 解码（`M=1`, CUDA Graph）：**`27.07 tok/s`**<br>预填充（`2048`）：**`1,493.3 tok/s`** | GSM8K `92.5%` · HumanEval `84.15%`<br>ARC-C `59.98%` · GPQA-D `41.41%`<br>MMLU-Pro `46.90%` · WT2 PPL `7.70` | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF)<br>[魔搭 ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
-| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-T-2.5b.md)** (`T-2.5b`)<br>*文本 + 视觉 / Dense* | 文件大小：`12.70 GiB` + `308 MiB` 视觉塔<br>峰值显存：`13.28 GiB`（16 GB 显卡可运行） | 解码（`M=1`, CUDA Graph）：**`14.76 tok/s`**（端到端 `68.3%` 带宽）<br>预填充（`2048`）：**`669.4 tok/s`** | WikiText-2 PPL `7.86`（全量）<br>`6.39`（8×2048）· 视觉 `4/4` 全一致 | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-T-2.5b-GGUF)<br>[魔搭 ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
-| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-HT-3.85b.md)** (`HT-3.85b`)<br>*视频 / 双专家 DiT* | 文件大小：`7.40 + 6.01 = 13.41 GiB`<br>双 14B + 双 LoRA 常驻显存：`14.87 GiB`<br>480P×49f 峰值：`18.96 GiB`（单专家：`12.37 GiB`） | 480P×49f（8 步，双常驻）：**`26.7s / 27.1s`** 每步<br>480P×81f（单专家）：`48.95s/步`<br>720P×49f（单专家）：`78.89s/步` | 重载误差 `0.0`；支持运行时零合并挂载 8 步加速 LoRA | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-GGUF) |
-| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-H-6.5b.md)** (`H-6.5b`)<br>*图像 / DiT* | 文件大小：`4.80 GiB`<br>DiT 显存：`4.84 GiB`（较 BF16 降低 `57.8%`）<br>全流程峰值：`13.04 GiB`（原版 `19.77 GiB`） | 1024×1024（9 步）：**`14.65s`**（原版 **`96.0%`** 速度）<br>2048×1024（9 步）：**`30.40s`**（原版 **`98.9%`** 速度） | 同种子潜空间余弦相似度：**`0.971`**<br>重载误差 `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-GGUF) |
-| **[ACE-Step 1.5 XL Turbo](model_cards/ACE-Step-1.5-XL-Turbo-H-7.35b.md)** (`H-7.35b`)<br>*音频 / DiT* | 文件大小：`3.67 GiB`<br>峰值显存：`3.70 GiB`（较 BF16 降低 `52.6%`） | 20 秒立体声（8 步）：**`111.9 ms/步`**（总计 `0.90s`，原版 `78.4%` 速度） | 同种子潜空间余弦相似度：**`0.978`**<br>重载误差 `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-GGUF) |
+| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)**（`3.25b`）<br>*文本 + 视觉 / MoE* | 文件大小：`25.20 GiB` + `480 MiB` 视觉塔<br>峰值显存：`15.74 GiB` + 约 `10.1 GiB` 内存 | 解码（`M=1`, CUDA Graph）：**`27.07 tok/s`**<br>预填充（`2048`）：**`1,493.3 tok/s`** | GSM8K `92.5%` · HumanEval `84.15%`<br>ARC-C `59.98%` · GPQA-D `41.41%`<br>MMLU-Pro `46.90%` · WT2 PPL `7.70` | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF)<br>[魔搭 ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
+| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**（`2.5b`）<br>*文本 + 视觉 / Dense* | 文件大小：`12.70 GiB` + `308 MiB` 视觉塔<br>峰值显存：`13.28 GiB`（16 GB 显卡可运行） | 解码（`M=1`, CUDA Graph）：**`14.76 tok/s`**（端到端 `68.3%` 带宽）<br>预填充（`2048`）：**`669.4 tok/s`** | WikiText-2 PPL `7.86`（全量）<br>`6.39`（8×2048）· 视觉 `4/4` 全一致 | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF)<br>[魔搭 ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)**（`4b`）<br>*视频 / 双专家 DiT* | 文件大小：`7.40 + 6.01 = 13.41 GiB`<br>双 14B + 双 LoRA 常驻显存：`14.87 GiB`<br>480P×49f 峰值：`18.96 GiB`（单专家：`12.37 GiB`） | 480P×49f（8 步，双常驻）：**`26.7s / 27.1s`** 每步<br>480P×81f（单专家）：`48.95s/步`<br>720P×49f（单专家）：`78.89s/步` | 重载误差 `0.0`；支持 ComfyUI 一键节点与运行时零合并 8 步 LoRA | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
+| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)**（`6.5b`）<br>*图像 / DiT* | 文件大小：`4.80 GiB`<br>DiT 显存：`4.84 GiB`（较 BF16 降低 `57.8%`）<br>全流程峰值：`13.04 GiB`（原版 `19.77 GiB`） | 1024×1024（9 步）：**`14.65s`**（原版 **`96.0%`** 速度）<br>2048×1024（9 步）：**`30.40s`**（原版 **`98.9%`** 速度） | 同种子潜空间余弦相似度：**`0.971`**<br>重载误差 `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
+| **[ACE-Step 1.5 XL Turbo](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**（`7.35b`）<br>*音频 / DiT* | 文件大小：`3.67 GiB`<br>峰值显存：`3.70 GiB`（较 BF16 降低 `52.6%`） | 20 秒立体声（8 步）：**`111.9 ms/步`**（总计 `0.90s`，原版 `78.4%` 速度） | 同种子潜空间余弦相似度：**`0.978`**<br>重载误差 `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
 
 > **评测口径说明**：`Qwen4-35B-A3B` 的 `ARC-Challenge`（1,172 题）、`GPQA-Diamond`（198 题）和 `HumanEval`（164 题）为全量评测；`GSM8K`（200 题）与 `MMLU-Pro`（420 题）为固定样本集评测，均通过标准 `lm-evaluation-harness` 接口运行。
 
@@ -55,7 +55,16 @@ WarpBit 提供紧凑的单文件 GGUF 压缩模型，以及 Apache-2.0 轻量推
 
 ## 快速上手与自行验证
 
-### 1. 安装轻量运行适配层
+### 1. ComfyUI 一键安装（Windows & Linux · NVIDIA & AMD 全兼容）
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/Lishu-Technologies/WarpBit.git ComfyUI-WarpBit
+```
+
+重启 ComfyUI 后，将任意 WarpBit `.gguf` 扩散模型放入 `ComfyUI/models/unet/`，在画布中添加 **`WarpBit GGUF Diffusion Loader`**（`WarpBitLoaderGGUF`）与 **`WarpBit Zero-Merge Runtime LoRA`**（`WarpBitRuntimeLoRALoader`）节点即可运行。首次加载会自动识别显卡（NVIDIA RTX 20/30/40/50 或 AMD RX 7000/9000），并从 [GitHub Releases](https://github.com/Lishu-Technologies/WarpBit/releases) 自动拉取并通过 SHA-256 校验对应平台的原生二进制库（Windows `.dll` / Linux `.so`），零手动编译。
+
+### 2. Python 运行适配层
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
@@ -63,32 +72,28 @@ cd WarpBit
 pip install -e .
 ```
 
-从 [GitHub Releases](https://github.com/Lishu-Technologies/WarpBit/releases) 下载对应显卡架构的预编译库 `libwarpbit_consumer_<arch>.so`，放入 `~/.cache/warpbit/lib/`（或通过 `--lib` 参数 / `WARPBIT_NATIVE_LIB` 环境变量指定路径）。
-
-支持环境：Linux / Windows（WSL2），NVIDIA CUDA 12.x（`sm_75` / `sm_86` / `sm_89` / `sm_120`）或 AMD ROCm 7.2+（`gfx1100` / `gfx1201`），Python 3.10+。
-
-### 2. 最小运行示例
+支持环境：**Windows x64**（NVIDIA CUDA 12.x `warpbit_consumer_cuda_win64.dll` / AMD HIP 6.4+ `warpbit_consumer_hip_win64.dll`）与 **Linux / WSL2**（CUDA 12.x 或 ROCm 7.2+ `libwarpbit_consumer_<arch>.so`），Python 3.10+。
 
 ```python
 from warpbit_runtime import ConsumerRuntime
 
-# 自动识别当前显卡架构并加载对应原生运行库
+# 自动识别当前显卡架构并加载（或自动下载）对应原生运行库
 with ConsumerRuntime() as rt:
     info = rt.device_info()
     print(f"Active GPU: {info.device_name} ({info.arch_name}, bf16={info.has_bf16})")
     rt.selftest()
 ```
 
-关于 `PyTorch`、`Diffusers`、`ComfyUI` 与 `GGUF` 文件头校验接入，请参考 [`python/warpbit_runtime/adapters.py`](python/warpbit_runtime/adapters.py) 与 C-ABI 头文件 [`csrc/include/warpbit_abi.h`](csrc/include/warpbit_abi.h)。
+关于 `ComfyUI`、`PyTorch`、`Diffusers` 与 `GGUF` 文件头校验接入，请参考 [`comfyui_warpbit/nodes.py`](comfyui_warpbit/nodes.py)、[`python/warpbit_runtime/gguf_loader.py`](python/warpbit_runtime/gguf_loader.py) 与 C-ABI 头文件 [`csrc/include/warpbit_abi.h`](csrc/include/warpbit_abi.h)。
 
 ### 3. 自行验证
 
 开发者可在自己的显卡上运行公开验证脚本，独立核对原生算子自检、有效带宽与运行遥测状态：
 
 ```bash
-warpbit-verify --lib /path/to/libwarpbit_consumer_<arch>.so --check-bandwidth --json report.json
-# 可选：同时校验本地 WarpBit GGUF 权重文件头
-warpbit-verify --model /path/to/model.gguf --lib /path/to/libwarpbit_consumer_<arch>.so
+warpbit-verify --check-bandwidth --json report.json
+# 可选：手动指定本地二进制库或校验 WarpBit GGUF 权重文件头
+warpbit-verify --model /path/to/model.gguf --lib /path/to/runtime_binary
 ```
 
 验证脚本会直接输出：

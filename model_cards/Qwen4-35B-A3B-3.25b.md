@@ -1,9 +1,9 @@
-# Model Card: Qwen4-35B-A3B (`WarpBit HT-3.25b`)
+# Model Card: Qwen4-35B-A3B (`WarpBit 3.25b`)
 
 - **Modality / Architecture**: Text + Vision / Mixture-of-Experts (`35B` total, `3B` active)
-- **Format**: Compressed GGUF (`25.20 GiB`) + companion vision tower `mmproj-Qwen4-35B-A3B-WarpBit-H-8.9b.gguf` (`480.10 MiB`)
+- **Format**: Compressed GGUF (`25.20 GiB`) + companion vision tower (`480.10 MiB` `mmproj`)
 - **Download**:
-  - HuggingFace: https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF
+  - HuggingFace: https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF
   - ModelScope: https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)

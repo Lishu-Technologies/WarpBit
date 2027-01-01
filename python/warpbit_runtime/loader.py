@@ -1,18 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Pure ctypes C-ABI binding for prebuilt WarpBit consumer GPU runtimes.
+"""Pure ctypes C-ABI binding and cross-platform auto-loader for prebuilt WarpBit runtimes.
 
-Binds `csrc/include/warpbit_abi.h` directly without requiring C++ compilation
-or framework headers. Strictly fails fast if no matching native binary is found;
-never substitutes a degraded Python implementation.
+Binds `csrc/include/warpbit_abi.h` directly without C++ compilation or framework headers.
+Supports:
+  - Windows x64: NVIDIA CUDA fatbin (RTX 20/30/40/50) & AMD HIP fatbin (RX 7000/9000)
+  - Linux / WSL2: NVIDIA CUDA (sm_75/86/89/120) & AMD ROCm/HIP (gfx1100/1201)
+
+Strictly fails fast if no matching native binary can be loaded; never substitutes a
+degraded Python implementation.
 """
 
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import re
 import shutil
 import subprocess
+import sys
+import urllib.request
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -45,6 +52,11 @@ class WbTier(IntEnum):
     T3B2 = 7
 
 
+RELEASE_BASE_URL = os.environ.get(
+    "WARPBIT_RELEASE_BASE_URL",
+    "https://github.com/Lishu-Technologies/WarpBit/releases/download/v1.0.0",
+).rstrip("/")
+
 SUPPORTED_ARCHES: Dict[str, str] = {
     "sm_75": "libwarpbit_consumer_sm_75.so",
     "sm_86": "libwarpbit_consumer_sm_86.so",
@@ -53,6 +65,17 @@ SUPPORTED_ARCHES: Dict[str, str] = {
     "gfx1100": "libwarpbit_consumer_gfx1100.so",
     "gfx1201": "libwarpbit_consumer_gfx1201.so",
 }
+
+WINDOWS_ARCH_DLLS: Dict[str, str] = {
+    "sm_75": "warpbit_consumer_cuda_win64.dll",
+    "sm_86": "warpbit_consumer_cuda_win64.dll",
+    "sm_89": "warpbit_consumer_cuda_win64.dll",
+    "sm_120": "warpbit_consumer_cuda_win64.dll",
+    "gfx1100": "warpbit_consumer_hip_win64.dll",
+    "gfx1201": "warpbit_consumer_hip_win64.dll",
+}
+
+_DLL_DIR_HANDLES: List[object] = []
 
 
 class _WbCDevInfo(ctypes.Structure):
@@ -137,7 +160,7 @@ def _normalize_cuda_arch(cc_major: int, cc_minor: int) -> str:
     raw = f"sm_{cc_major}{cc_minor}"
     if raw in SUPPORTED_ARCHES:
         return raw
-    if cc_major == 12:
+    if cc_major >= 12:
         return "sm_120"
     if cc_major == 8 and cc_minor >= 9:
         return "sm_89"
@@ -159,16 +182,25 @@ def _normalize_rocm_arch(gfx_token: str) -> str:
     return token
 
 
+def expected_library_filename(arch: str, platform: Optional[str] = None) -> str:
+    plat = platform or sys.platform
+    if plat == "win32":
+        return WINDOWS_ARCH_DLLS.get(arch, "warpbit_consumer_cuda_win64.dll")
+    return SUPPORTED_ARCHES.get(arch, f"libwarpbit_consumer_{arch}.so")
+
+
 def detect_gpu_arch() -> Optional[str]:
-    """Detect the active consumer GPU architecture (NVIDIA CUDA or AMD ROCm)."""
+    """Detect the active consumer GPU architecture (NVIDIA CUDA or AMD ROCm/HIP)."""
     try:
         import torch  # type: ignore
 
         if torch.cuda.is_available():
             props = torch.cuda.get_device_properties(0)
-            gcn_arch = getattr(props, "gcnArchName", "")
-            if gcn_arch:
-                return _normalize_rocm_arch(str(gcn_arch))
+            is_rocm = bool(getattr(getattr(torch, "version", None), "hip", None))
+            if is_rocm:
+                gcn_arch = getattr(props, "gcnArchName", "")
+                if gcn_arch:
+                    return _normalize_rocm_arch(str(gcn_arch))
             return _normalize_cuda_arch(int(props.major), int(props.minor))
     except Exception:
         pass
@@ -191,7 +223,7 @@ def detect_gpu_arch() -> Optional[str]:
         except (OSError, subprocess.TimeoutExpired):
             pass
 
-    rocminfo = shutil.which("rocminfo")
+    rocminfo = shutil.which("rocminfo") or shutil.which("hipInfo")
     if rocminfo:
         try:
             proc = subprocess.run(
@@ -211,12 +243,105 @@ def detect_gpu_arch() -> Optional[str]:
     return None
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def _download_release_binary(filename: str, dest_dir: Path) -> Optional[Path]:
+    """Download a prebuilt runtime binary from GitHub Releases and verify SHA-256."""
+    if os.environ.get("WARPBIT_OFFLINE", "").strip().lower() in ("1", "true", "yes"):
+        return None
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / filename
+    part = dest_dir / f"{filename}.part"
+    bin_url = f"{RELEASE_BASE_URL}/{filename}"
+    sums_url = f"{RELEASE_BASE_URL}/SHA256SUMS.txt"
+
+    expected_sha: Optional[str] = None
+    try:
+        req_sum = urllib.request.Request(sums_url, headers={"User-Agent": "warpbit-runtime/1.0"})
+        with urllib.request.urlopen(req_sum, timeout=20) as resp:
+            for line in resp.read().decode("utf-8", errors="replace").splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2 and parts[1].lstrip("*") == filename:
+                    expected_sha = parts[0].lower()
+                    break
+    except Exception:
+        expected_sha = None
+
+    try:
+        req_bin = urllib.request.Request(bin_url, headers={"User-Agent": "warpbit-runtime/1.0"})
+        with urllib.request.urlopen(req_bin, timeout=120) as resp, part.open("wb") as out:
+            shutil.copyfileobj(resp, out, length=1024 * 1024)
+        if expected_sha is not None:
+            got_sha = _sha256_file(part)
+            _demand(
+                got_sha == expected_sha,
+                f"SHA-256 mismatch for downloaded {filename}: got {got_sha}, expected {expected_sha}",
+            )
+        part.replace(target)
+        return target.resolve()
+    except Exception:
+        try:
+            if part.exists():
+                part.unlink()
+        except OSError:
+            pass
+        return None
+
+
+def _prepare_windows_dll_search_paths(lib_path: Path) -> None:
+    if sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
+        return
+    candidates: List[Path] = [lib_path.parent]
+    extra_env = os.environ.get("WARPBIT_DLL_DIRS", "").strip()
+    if extra_env:
+        for seg in extra_env.split(os.pathsep):
+            if seg.strip():
+                candidates.append(Path(seg.strip()))
+    try:
+        import torch  # type: ignore
+
+        torch_root = Path(torch.__file__).resolve().parent
+        torch_lib = torch_root / "lib"
+        if torch_lib.is_dir():
+            candidates.append(torch_lib)
+        site_pkgs = torch_root.parent
+        for rel_bin in (
+            ("nvidia", "cublas", "bin"),
+            ("nvidia", "cuda_runtime", "bin"),
+            ("_rocm_sdk_core", "bin"),
+        ):
+            cand = site_pkgs.joinpath(*rel_bin)
+            if cand.is_dir():
+                candidates.append(cand)
+    except Exception:
+        pass
+    for env_key in ("CUDA_PATH", "HIP_PATH", "ROCM_PATH"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            bdir = Path(val) / "bin"
+            if bdir.is_dir():
+                candidates.append(bdir)
+    for d in candidates:
+        if d.is_dir():
+            try:
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(str(d)))
+            except OSError:
+                pass
+
+
 def resolve_native_library(
     lib_path: Optional[str] = None,
     arch: Optional[str] = None,
     extra_search_dirs: Optional[Sequence[str]] = None,
+    auto_download: bool = True,
 ) -> Path:
-    """Resolve the prebuilt `libwarpbit_consumer_<arch>.so` binary path."""
+    """Resolve (or auto-download) the prebuilt WarpBit native runtime library."""
     if lib_path:
         candidate = Path(lib_path).expanduser().resolve()
         _demand(candidate.is_file(), f"WarpBit native library not found at: {candidate}")
@@ -231,10 +356,10 @@ def resolve_native_library(
     target_arch = arch or detect_gpu_arch()
     _demand(
         bool(target_arch),
-        "Could not auto-detect GPU architecture. Pass --lib /path/to/libwarpbit_consumer_<arch>.so "
-        "or set WARPBIT_NATIVE_LIB.",
+        "Could not auto-detect GPU architecture. Pass --lib /path/to/runtime or set WARPBIT_NATIVE_LIB.",
     )
-    filename = SUPPORTED_ARCHES.get(str(target_arch), f"libwarpbit_consumer_{target_arch}.so")
+    filename = expected_library_filename(str(target_arch))
+    cache_dir = Path.home() / ".cache" / "warpbit" / "lib"
 
     search_dirs: List[Path] = []
     env_dir = os.environ.get("WARPBIT_LIB_DIR", "").strip()
@@ -247,7 +372,7 @@ def resolve_native_library(
         [
             Path.cwd(),
             Path.cwd() / "lib",
-            Path.home() / ".cache" / "warpbit" / "lib",
+            cache_dir,
             Path("/usr/local/lib"),
         ]
     )
@@ -257,11 +382,16 @@ def resolve_native_library(
         if candidate.is_file():
             return candidate.resolve()
 
+    if auto_download:
+        downloaded = _download_release_binary(filename, cache_dir)
+        if downloaded is not None and downloaded.is_file():
+            return downloaded
+
     searched = ", ".join(str(p) for p in search_dirs)
     raise FileNotFoundError(
         f"Prebuilt WarpBit runtime '{filename}' (arch={target_arch}) not found in [{searched}]. "
-        "Download the matching binary from https://github.com/Lishu-Technologies/WarpBit/releases "
-        "and place it in ~/.cache/warpbit/lib/ or set WARPBIT_NATIVE_LIB."
+        f"Download '{filename}' from {RELEASE_BASE_URL} and place it in {cache_dir} "
+        "or set WARPBIT_NATIVE_LIB."
     )
 
 
@@ -275,8 +405,10 @@ class ConsumerRuntime:
         w_scratch_bytes: int = 160 * 1024 * 1024,
         x_rot_bytes: int = 64 * 1024 * 1024,
         create_context: bool = True,
+        auto_download: bool = True,
     ) -> None:
-        self.lib_path = resolve_native_library(lib_path=lib_path, arch=arch)
+        self.lib_path = resolve_native_library(lib_path=lib_path, arch=arch, auto_download=auto_download)
+        _prepare_windows_dll_search_paths(self.lib_path)
         self._lib = ctypes.CDLL(str(self.lib_path))
         self._bind_symbols()
         self._ctx: Optional[ctypes.c_void_p] = None

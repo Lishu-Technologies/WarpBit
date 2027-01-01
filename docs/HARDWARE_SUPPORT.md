@@ -1,6 +1,17 @@
 # Consumer GPU Hardware Support Matrix
 
-All figures below were measured on real silicon using the standalone C-ABI verification harness against the corresponding prebuilt `libwarpbit_consumer_<arch>.so` release library, with `2x` L2 cache flush before each timed kernel and `wb_op_selftest() == 0`.
+All figures below were measured on real silicon using the standalone C-ABI verification harness against the corresponding prebuilt native release library, with `2x` L2 cache flush before each timed kernel and `wb_op_selftest() == 0`.
+
+## Release Binaries (Windows x64 & Linux / WSL2)
+
+| Platform | Vendor | Release Binary | Embedded Targets | Runtime Dependencies |
+| :--- | :--- | :--- | :--- | :--- |
+| **Windows x64** | **NVIDIA** (RTX 20 / 30 / 40 / 50) | `warpbit_consumer_cuda_win64.dll` | `sm_75 + sm_86 + sm_89 + sm_120` (+ PTX) | `cublasLt64_12.dll` (bundled in PyTorch `cu12.x` / CUDA 12.x) |
+| **Windows x64** | **AMD** (RX 7000 / 9000) | `warpbit_consumer_hip_win64.dll` | `gfx1100 + gfx1201` | `amdhip64_6.dll`, `hipblas.dll` (AMD HIP SDK 6.4+ / PyTorch ROCm) |
+| **Linux / WSL2** | **NVIDIA** (RTX 20 / 30 / 40 / 50) | `libwarpbit_consumer_sm_{75,86,89,120}.so` | Per-architecture native binary | CUDA 12.x (`libcublasLt.so.12`) |
+| **Linux / WSL2** | **AMD** (RX 7000 / 9000) | `libwarpbit_consumer_gfx{1100,1201}.so` | Per-architecture native binary | ROCm 7.2+ (`libamdhip64.so`, `libhipblas.so`) |
+
+> **Verification scope**: All 6 Linux `.so` libraries were compiled and verified on real silicon (`wb_op_selftest() == 0` + bandwidth benchmarks below). `warpbit_consumer_cuda_win64.dll` was compiled with CUDA 12.8.1 (`0` register spills across all 4 targets, 17/17 C-ABI exports) and verified live on native Windows RTX 3060 (`wb_op_selftest() == 0`). `warpbit_consumer_hip_win64.dll` was compiled from the exact same kernel source with AMD HIP SDK 6.4 (`gfx1100 + gfx1201`, 17/17 C-ABI exports verified via `dumpbin`); its kernel logic was real-silicon verified on RX 7900 XTX & RX 9070 XT under Linux ROCm 7.2.
 
 ## Summary Matrix
 

@@ -175,7 +175,10 @@ def create_torch_linear_module(
             stream = torch.cuda.current_stream(x2d.device)
             self._rt.set_stream(int(stream.cuda_stream))
             y2d = torch.empty((m, self.out_features), device=x2d.device, dtype=x2d.dtype)
-            bias_ptr = int(self.bias.data_ptr()) if self.bias is not None else 0
+            bias_use = None
+            if self.bias is not None:
+                bias_use = self.bias if self.bias.dtype == x2d.dtype else self.bias.to(dtype=x2d.dtype).contiguous()
+            bias_ptr = int(bias_use.data_ptr()) if bias_use is not None else 0
 
             if self.tier in (WbTier.T20, WbTier.T3B2):
                 rs_ptr = int(self.rot_signs.data_ptr()) if self.rot_signs is not None else 0
@@ -209,7 +212,9 @@ def create_torch_linear_module(
                 )
 
             for lora_down, lora_up, alpha in self._lora_adapters:
-                y2d = y2d + alpha * ((x2d @ lora_down.t()) @ lora_up.t())
+                ld = lora_down if lora_down.dtype == x2d.dtype else lora_down.to(dtype=x2d.dtype)
+                lu = lora_up if lora_up.dtype == x2d.dtype else lora_up.to(dtype=x2d.dtype)
+                y2d = y2d + alpha * ((x2d @ ld.t()) @ lu.t())
 
             return y2d.reshape(*orig_shape[:-1], self.out_features)
 

@@ -1,9 +1,10 @@
-# Model Card: ACE-Step 1.5 XL Turbo (`WarpBit H-7.35b`)
+# Model Card: ACE-Step 1.5 XL Turbo (`WarpBit 7.35b`)
 
 - **Modality / Architecture**: Audio Generation / DiT
 - **Format**: Single-file compressed GGUF (`3.67 GiB`)
 - **Download**:
-  - HuggingFace: https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-GGUF
+  - HuggingFace: https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF
+- **ComfyUI 1-Click Support**: Clone this repository into `ComfyUI/custom_nodes/ComfyUI-WarpBit` and load via `WarpBitLoaderGGUF` (Windows `.dll` & Linux `.so` auto-downloaded on first run).
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)
 
