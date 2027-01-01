@@ -1,0 +1,21 @@
+# Model Card: Z-Image-Turbo (`WarpBit H-6.5b`)
+
+- **Modality / Architecture**: Text-to-Image / DiT
+- **Format**: Single-file compressed GGUF (`4.80 GiB`)
+- **Download**:
+  - HuggingFace: https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-GGUF
+
+## Measured Runtime Profile (NVIDIA L4, 24 GB)
+
+| Metric | Measured Value |
+| :--- | :--- |
+| File Size | `4.80 GiB` |
+| DiT Weight VRAM | `4.84 GiB` (`-57.8%` vs BF16) |
+| Full Pipeline Peak VRAM | `13.04 GiB` (vs `19.77 GiB` BF16) |
+| `1024 x 1024` (9 steps) | `14.65s` (`96.0%` of BF16 speed) |
+| `2048 x 1024` (9 steps) | `30.40s` (`98.9%` of BF16 speed) |
+| Same-Seed Latent Cosine vs BF16 | `0.971` |
+| Reload Consistency Diff | `0.0` |
+
+## Upstream License Notice
+Please comply with the original upstream Z-Image-Turbo model license and the terms listed on the model repository page.

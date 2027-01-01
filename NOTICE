@@ -1,0 +1,25 @@
+WarpBit Runtime & Inference Adapters
+Copyright 2025-2027 Lishu Technologies (WarpBit Team)
+
+This product includes software developed by Lishu Technologies
+(https://github.com/Lishu-Technologies/WarpBit).
+
+Scope of Open-Source License (Apache-2.0):
+- The C-ABI header (`csrc/include/warpbit_abi.h`), Python runtime loader,
+  framework adapters (`PyTorch`, `Diffusers`, `ComfyUI`, `GGUF`),
+  verification scripts, tests, and documentation in this repository are
+  licensed under the Apache License, Version 2.0.
+
+Separate Terms for Prebuilt Binaries & Proprietary Components:
+- Prebuilt native GPU runtime shared libraries distributed via GitHub Releases
+  (`libwarpbit_consumer_<arch>.so`) are provided free of charge for running
+  publicly released WarpBit models, and are NOT licensed under Apache-2.0.
+  Reverse engineering, decompilation, or commercial repackaging of prebuilt
+  runtime binaries is prohibited without written permission from Lishu Technologies.
+- WarpBit model compression toolchains, custom model adaptation pipelines,
+  and enterprise accelerator backends remain proprietary to Lishu Technologies.
+
+Upstream Model Weights:
+- Any compressed model checkpoints hosted on HuggingFace or ModelScope remain
+  subject to both the original upstream base-model license and the terms listed
+  on each model repository page.

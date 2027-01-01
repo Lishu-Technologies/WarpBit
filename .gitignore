@@ -1,18 +1,34 @@
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
-build/
 dist/
-warpbit/lib/
-warpbit/lib/*.so
-csrc/*.so
-*.safetensors
-*.wbv2
-*.bin
+build/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Compiled binaries, weights, and secrets (distributed via Releases / Model Hubs, never Git)
+*.so
+*.dll
+*.dylib
+*.pyd
+*.o
+*.a
 *.pt
-.DS_Store
-output/
-scripts/
-quant/
-warpbit/dit/quantize.py
+*.pth
+*.safetensors
+*.gguf
+*.bin
+*.key
+*.pem
+.env
 *.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
