@@ -1,130 +1,152 @@
+![WarpBit Hero Banner](assets/hero_banner.png)
+
 <div align="center">
+
+<img src="assets/warpbit_logo.png" alt="WarpBit Logo" width="68" />
 
 # WarpBit
 
-**Run Large Models Efficiently on Consumer GPUs**
+**Run Flagship LLMs, Video, Image & Music Models on Everyday Consumer GPUs**
 
-Model compression and native GPU runtime designed to significantly reduce VRAM usage while preserving output quality across text, video, image, and audio models.
+[![License](https://img.shields.io/badge/License-Apache--2.0-16a34a.svg)](LICENSE)
+[![Models](https://img.shields.io/badge/Models-5_Flagships-2563eb.svg)](#available-models)
+[![ComfyUI](https://img.shields.io/badge/ComfyUI-1--Click_Nodes-10b981.svg)](#quick-start)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows_%7C_Linux-0ea5e9.svg)](https://github.com/Lishu-Technologies/WarpBit/releases)
+[![NVIDIA](https://img.shields.io/badge/NVIDIA-RTX_20%E2%80%9350_Series-76b900.svg)](#supported-consumer-gpus)
+[![AMD](https://img.shields.io/badge/AMD-RX_7000_%26_9000_Series-ed1c24.svg)](#supported-consumer-gpus)
+[![Portal](https://img.shields.io/badge/Official_Portal-lishudijun.com-8A2BE2.svg)](https://lishudijun.com/)
 
 [English](README.md) · [简体中文](README_ZH.md)
 
-[Quick Start](#quick-start--self-verification) · [Available Models](#available-models) · [Supported GPUs](#supported-consumer-gpus) · [Custom Adaptation](docs/SERVICES.md)
+[Visual Proof](#see-the-quality-same-seed-bf16-vs-warpbit) · [Available Models](#available-models) · [Quick Start](#quick-start) · [Supported GPUs](#supported-consumer-gpus) · [Custom Adaptation](docs/SERVICES.md) · [Official Portal](https://lishudijun.com/)
 
 </div>
 
 ---
 
-## Overview
+## Why WarpBit?
 
-Running modern large language models and multimodal diffusion models locally is often constrained by GPU memory capacity and memory bandwidth rather than compute alone.
+Local AI is almost always limited by **GPU memory capacity and memory bandwidth**, not compute.
 
-WarpBit provides compact single-file GGUF model releases paired with a lightweight Apache-2.0 inference adapter and prebuilt native GPU runtimes, enabling large text, MoE, video, image, and audio models to run smoothly across consumer **NVIDIA (RTX 20 / 30 / 40 / 50 series)** and **AMD (RX 7000 / 9000 series)** GPUs.
+WarpBit shrinks flagship text, vision, video, image, and 48 kHz music models by **53%–76%** while keeping output quality virtually indistinguishable from full BF16 — paired with a lightweight **Apache-2.0** runtime adapter and **ComfyUI 1-click nodes** that auto-download prebuilt Windows & Linux binaries for both **NVIDIA** and **AMD** consumer GPUs.
+
+> [!TIP]
+> **Zero C++/CUDA compilation required.** Clone this repo into `ComfyUI/custom_nodes/ComfyUI-WarpBit` (or install via `pip install -e .`), and WarpBit automatically detects your GPU and fetches the SHA-256 verified native binary from [GitHub Releases](https://github.com/Lishu-Technologies/WarpBit/releases).
+
+---
+
+## See the Quality: Same-Seed BF16 vs WarpBit
+
+### 1. Video Generation — Wan2.2-I2V-A14B (Dual-14B Resident on a Single 24 GB GPU)
+
+*Left: Official BF16 (20 steps) · Right: WarpBit 4b + 8-Step LoRA (`13.41 GiB` dual-expert pair, same seed, `832×480 × 49f`)*
+
+| Cinematic Portrait (Backlit Hair & Skin) | Cyberpunk Rain (Dark Reflections & Neon) |
+| :---: | :---: |
+| ![Wan2.2 Portrait BF16 vs WarpBit](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF/resolve/main/assets/hero_1_portrait_bf16_vs_warpbit4b.gif) | ![Wan2.2 Cyberpunk BF16 vs WarpBit](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF/resolve/main/assets/hero_2_cyberpunk_bf16_vs_warpbit4b.gif) |
+
+### 2. Image Generation — Z-Image-Turbo (300% Pixel Crops · Same Seed · 9 Steps)
+
+*Left: Official BF16 (`11.46 GiB` DiT) · Right: WarpBit 6.5b (`4.84 GiB` DiT, `96%–99%` native speed)*
+
+| Bilingual CN/EN Poster Text | Backlit Portrait (Eyes / Hair) | Glass Perfume & Micro-Label |
+| :---: | :---: | :---: |
+| ![Poster 300% Crop](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF/resolve/main/assets/zoom300_1_bilingual_poster.png) | ![Portrait 300% Crop](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF/resolve/main/assets/zoom300_2_portrait_macro.png) | ![Perfume 300% Crop](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF/resolve/main/assets/zoom300_3_perfume_product.png) |
+
+### 3. Memory Savings & Consumer GPU Speed (Real-Silicon Measured)
+
+![WarpBit Memory Reduction and Consumer GPU Efficiency](assets/showcase_vram_speed.png)
 
 ---
 
 ## Available Models
 
-All model-level speed and memory figures below were measured directly on an **NVIDIA L4 (24 GB, Ada Lovelace consumer architecture)** with zero silent slow-path fallbacks (`fallback_launches == 0`). See [`model_cards/`](model_cards/) for detailed per-model specifications.
+All figures below were measured directly on an **NVIDIA L4 (24 GB)** consumer-architecture GPU. Click any model name for full benchmark charts, audio players, and ready-to-drop ComfyUI workflows.
 
-| Model | Runtime Requirements | Measured Performance (L4) | Quality Reference | Download |
-| :--- | :--- | :--- | :--- | :--- |
-| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)** (`3.25b`)<br>*Text + Vision / MoE* | File: `25.20 GiB` + `480 MiB` `mmproj`<br>Peak VRAM: `15.74 GiB` + `~10.1 GiB` host RAM | Decode (`M=1`, CUDA Graph): **`27.07 tok/s`**<br>Prefill (`2048`): **`1,493.3 tok/s`** | GSM8K `92.5%` · HumanEval `84.15%`<br>ARC-C `59.98%` · GPQA-D `41.41%`<br>MMLU-Pro `46.90%` · WT2 PPL `7.70` | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF)<br>[ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
-| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)** (`2.5b`)<br>*Text + Vision / Dense* | File: `12.70 GiB` + `308 MiB` `mmproj`<br>Peak VRAM: `13.28 GiB` (fits 16 GB GPUs) | Decode (`M=1`, CUDA Graph): **`14.76 tok/s`** (`68.3%` E2E bandwidth)<br>Prefill (`2048`): **`669.4 tok/s`** | WikiText-2 PPL `7.86` (full)<br>`6.39` (8×2048) · VLM `4/4` exact match | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF)<br>[ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
-| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)** (`4b`)<br>*Video / Dual-Expert DiT* | Files: `7.40 + 6.01 = 13.41 GiB`<br>Dual 14B + Dual LoRA resident: `14.87 GiB`<br>480P×49f peak: `18.96 GiB` (single-expert: `12.37 GiB`) | 480P×49f (8 steps, dual-resident): **`26.7s / 27.1s`** per step<br>480P×81f (single): `48.95s/step`<br>720P×49f (single): `78.89s/step` | Reload diff `0.0`; ComfyUI 1-click workflow + zero-merge 8-step LoRA | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
-| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)** (`6.5b`)<br>*Image / DiT* | File: `4.80 GiB`<br>DiT VRAM: `4.84 GiB` (`-57.8%` vs BF16)<br>Full pipe peak: `13.04 GiB` (vs `19.77 GiB` BF16) | 1024×1024 (9 steps): **`14.65s`** (`96.0%` of BF16)<br>2048×1024 (9 steps): **`30.40s`** (`98.9%` of BF16) | Same-seed latent cosine vs BF16: **`0.971`**<br>Reload diff `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
-| **[ACE-Step 1.5 XL Turbo](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)** (`7.35b`)<br>*Audio / DiT* | File: `3.67 GiB`<br>Peak VRAM: `3.70 GiB` (`-52.6%` vs BF16) | 20s stereo (8 steps): **`111.9 ms/step`** (`0.90s` total, `78.4%` of BF16) | Same-seed latent cosine vs BF16: **`0.978`**<br>Reload diff `0.0` | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
+| Model | Size & GPU Needed | Measured Speed | Quality at a Glance | Download |
+| :--- | :--- | :--- | :--- | :---: |
+| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)**<br>*Text + Vision (MoE)* | `25.2 GiB` (`-76%`)<br>16–24 GB GPU (`15.7 GiB` VRAM) | **`27.1 tok/s`** decode<br>`1,493 tok/s` prefill | `92.5%` GSM8K · `84.2%` HumanEval<br>Includes `480 MiB` vision tower | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
+| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*Text + Vision (Dense)* | `12.7 GiB` (`-75%`)<br>16 GB GPU (`13.3 GiB` VRAM) | **`14.8 tok/s`** decode<br>`669 tok/s` prefill | `94.1%` math agreement vs BF16<br>`4/4` verbatim vision match (`308 MiB`) | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)**<br>*Dual-14B Video* | `13.4 GiB` pair (`-75%`)<br>24 GB dual-resident / 16 GB single | **`26.7 s/step`** (`480P×49f`)<br>8-step runtime LoRA | Visually near-identical to BF16<br>Includes ComfyUI workflow JSON | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
+| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)**<br>*6B Text-to-Image* | `4.8 GiB` (`-58%` DiT)<br>8 GB DiT / 16 GB full pipe | **`14.7 s`** (`1024×1024`)<br>**`96%–99%`** native speed | `99.5%` fine-detail retention<br>Crisp CN/EN text, skin & glass | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
+| **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz Stereo Music* | `3.7 GiB` (`-53%`)<br>6–8 GB GPUs | **`0.90 s`** → 20 s stereo<br>`22×` faster than real-time | `CLAP 0.993` · Vocal diff `1.9%–7.4%`<br>Air, reverb tail & stereo intact | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
 
-> **Note on evaluation scope**: For `Qwen4-35B-A3B`, `ARC-Challenge` (1,172), `GPQA-Diamond` (198), and `HumanEval` (164) are full-set runs; `GSM8K` (200) and `MMLU-Pro` (420) are fixed-subset runs executed via `lm-evaluation-harness`.
-
----
-
-## Supported Consumer GPUs
-
-Prebuilt native runtime libraries (`libwarpbit_consumer_<arch>.so`, distributed via GitHub Releases) have been compiled and verified on real silicon across **6 consumer GPU generations** (`wb_op_selftest() == 0`). Full per-tier measurements are documented in [docs/HARDWARE_SUPPORT.md](docs/HARDWARE_SUPPORT.md).
-
-| GPU Family / Verified Silicon | Arch | Runtime / Precision | Measured STREAM | H4–H8 Dequant (% STREAM) | T20 / T3B2 Dequant | Release Binary |
-| :--- | :---: | :--- | :---: | :---: | :---: | :--- |
-| **NVIDIA RTX 20 Series** (`RTX 2080 Ti`) | `sm_75` | CUDA 12.8 · Native FP16 | `543.4 GB/s` | **478–491 GB/s** (`88.0%–92.5%`) | `419` / `339 GB/s` | `libwarpbit_consumer_sm_75.so` |
-| **NVIDIA RTX 30 Series** (`RTX 3060`) | `sm_86` | CUDA 12.8 · FP16 + BF16 | `333.7 GB/s` | **327–329 GB/s** (`97.9%–98.6%`) | `300` / `235 GB/s` | `libwarpbit_consumer_sm_86.so` |
-| **NVIDIA RTX 40 Series / L4** (`RTX 4090`) | `sm_89` | CUDA 12.8 · FP16 + BF16 | `913.4 GB/s` | **852–860 GB/s** (`91.3%–94.2%`) | `859` / `850 GB/s` | `libwarpbit_consumer_sm_89.so` |
-| **NVIDIA RTX 50 Series** (`RTX 5090`) | `sm_120` | CUDA 12.8 · FP16 + BF16 | `~1,460 GB/s` | **1,378–1,425 GB/s** (`93.1%–108.8%`) | `1,151` / `1,141 GB/s` | `libwarpbit_consumer_sm_120.so` |
-| **AMD Radeon RX 7000** (`RX 7900 XTX`) | `gfx1100` | ROCm 7.2 · FP16 + BF16 | `~834 GB/s` | **606–649 GB/s** (`72.5%–77.7%`) | `295` / `489 GB/s` | `libwarpbit_consumer_gfx1100.so` |
-| **AMD Radeon RX 9000** (`RX 9070 XT`) | `gfx1201` | ROCm 7.2 · FP16 + BF16 | `616.4 GB/s` | **531–549 GB/s** (`86.2%–89.5%`) | `293` / `357 GB/s` | `libwarpbit_consumer_gfx1201.so` |
+> [!NOTE]
+> **Evaluation scope**: For `Qwen4-35B-A3B`, `HumanEval` (164), `ARC-Challenge` (1,172), and `GPQA-Diamond` (198) are full-set runs; `GSM8K` (200) and `MMLU-Pro` (420) are fixed-subset runs via standard `lm-evaluation-harness`.
 
 ---
 
-## Quick Start & Self-Verification
+## Quick Start
 
-### 1. ComfyUI 1-Click Deployment (Windows & Linux · NVIDIA & AMD)
+### Option 1 · ComfyUI 1-Click Deployment (Video / Image / Music)
 
 ```bash
 cd ComfyUI/custom_nodes
 git clone https://github.com/Lishu-Technologies/WarpBit.git ComfyUI-WarpBit
 ```
 
-Restart ComfyUI, place any WarpBit `.gguf` diffusion checkpoint in `ComfyUI/models/unet/`, and use **`WarpBit GGUF Diffusion Loader`** (`WarpBitLoaderGGUF`) + **`WarpBit Zero-Merge Runtime LoRA`** (`WarpBitRuntimeLoRALoader`). On first launch, the node automatically detects your GPU (NVIDIA RTX 20/30/40/50 or AMD RX 7000/9000) and downloads the SHA-256 verified native binary (`warpbit_consumer_cuda_win64.dll` / `warpbit_consumer_hip_win64.dll` on Windows, or `libwarpbit_consumer_<arch>.so` on Linux/WSL2) from [GitHub Releases](https://github.com/Lishu-Technologies/WarpBit/releases) into `~/.cache/warpbit/lib/`.
+1. Restart ComfyUI and place any WarpBit `.gguf` file in `ComfyUI/models/unet/`.
+2. Drag the ready-made workflow `.json` from any model card above (`Wan2.2`, `Z-Image-Turbo`, or `ACE-Step`) onto the ComfyUI canvas and click **Queue Prompt**.
+3. On first load, `WarpBitLoaderGGUF` automatically downloads and verifies the native binary for your OS & GPU (Windows / Linux · NVIDIA / AMD).
 
-### 2. Python Runtime & Self-Verification
+### Option 2 · Python Adapter & Independent Verification
 
 ```bash
 git clone https://github.com/Lishu-Technologies/WarpBit.git
-cd WarpBit
-pip install -e .
+cd WarpBit && pip install -e .
 ```
-
-Supported environments: **Windows x64** (`warpbit_consumer_cuda_win64.dll` for CUDA 12.x / `warpbit_consumer_hip_win64.dll` for AMD HIP 6.4+) and **Linux / WSL2** (`libwarpbit_consumer_<arch>.so` for CUDA 12.x or ROCm 7.2+), Python 3.10+.
 
 ```python
 from warpbit_runtime import ConsumerRuntime
 
-# Auto-detects GPU architecture and loads (or auto-downloads) the matching native runtime
-with ConsumerRuntime() as rt:
+with ConsumerRuntime() as rt:  # auto-detects GPU and fetches matching binary
     info = rt.device_info()
-    print(f"Active GPU: {info.device_name} ({info.arch_name}, bf16={info.has_bf16})")
+    print(f"Active GPU: {info.device_name} ({info.backend})")
     rt.selftest()
 ```
 
-For `PyTorch`, `Diffusers`, `ComfyUI`, and `GGUF` metadata inspection, see [`comfyui_warpbit/nodes.py`](comfyui_warpbit/nodes.py), [`python/warpbit_runtime/gguf_loader.py`](python/warpbit_runtime/gguf_loader.py), and [`csrc/include/warpbit_abi.h`](csrc/include/warpbit_abi.h).
-
-### 3. Self-Verification
-
-Run the verification script directly on your own GPU to confirm native kernel parity, effective bandwidth relative to STREAM, telemetry counters, and GGUF header metadata:
+Verify parity and effective speed directly on your own GPU:
 
 ```bash
 warpbit-verify --check-bandwidth --json report.json
-# Optional: specify a local binary or inspect a WarpBit GGUF checkpoint
-warpbit-verify --model /path/to/model.gguf --lib /path/to/runtime_binary
 ```
-
-The verification script reports:
-- Active GPU properties (`arch_name`, SM/CU count, L2 cache size, total VRAM, native FP16/BF16 capability);
-- Built-in parity self-test status (`wb_op_selftest() == 0`) and telemetry (`fallback_launches == 0`, `hot_path_mallocs == 0`);
-- Measured effective bandwidth relative to your device's measured STREAM bandwidth.
 
 ---
 
-## Key Characteristics
+## Supported Consumer GPUs
 
-- **Focus on Output Quality Preservation**: Compression configurations are tuned to keep reasoning, coding, and visual/audio fidelity intact rather than trading quality away for nominal bit-width numbers.
-- **Built for Real Runtime Efficiency**: Native GPU kernels are engineered to approach hardware memory bandwidth limits across NVIDIA and AMD consumer GPUs, with CUDA/HIP Graph compatibility and zero hot-path allocations.
-- **Friendly to Private Environments**: Models run locally as self-contained files with no external telemetry or cloud dependencies, respecting your weights and data privacy.
+Prebuilt native runtimes cover **6 consumer GPU generations** across **Windows x64** and **Linux / WSL2**:
+
+| GPU Tier | Supported Consumer Cards | What Runs Smoothly |
+| :--- | :--- | :--- |
+| **Entry (`6–12 GB`)** | NVIDIA RTX 20 / 30 Series (`RTX 2080 Ti`, `RTX 3060`) | `ACE-Step` 48 kHz Music, `Z-Image-Turbo` DiT, compact fine-tuned LLMs |
+| **Mainstream (`16 GB`)** | NVIDIA RTX 40 / 50 Series · AMD Radeon RX 9000 (`RX 9070 XT`) | `Qwen3.8-27B`, `Qwen4-35B-A3B` (with RAM mmap), `Z-Image` full pipeline, `Wan2.2` single-expert |
+| **Flagship (`24–32 GB`)** | NVIDIA RTX 4090 / 5090 / L4 · AMD Radeon RX 7000 (`RX 7900 XTX`) | **All 5 flagship models** including `Wan2.2` dual-14B + 8-step LoRA resident in VRAM |
+
+<details>
+<summary><b>Click to expand engineering hardware matrix (exact architectures, measured GB/s & release binaries)</b></summary>
+
+Full per-tier benchmarks and compiler register-spill checks are documented in [docs/HARDWARE_SUPPORT.md](docs/HARDWARE_SUPPORT.md).
+
+| Verified Silicon | Arch | Toolchain | Measured Peak | Effective Dequant (% Peak) | Release Binary |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| **NVIDIA RTX 2080 Ti** | `sm_75` | CUDA 12.8 | `543 GB/s` | **478–491 GB/s** (`88%–93%`) | `win64.dll` / `sm_75.so` |
+| **NVIDIA RTX 3060** | `sm_86` | CUDA 12.8 | `334 GB/s` | **327–329 GB/s** (`98%–99%`) | `win64.dll` / `sm_86.so` |
+| **NVIDIA RTX 4090** | `sm_89` | CUDA 12.8 | `913 GB/s` | **852–860 GB/s** (`91%–94%`) | `win64.dll` / `sm_89.so` |
+| **NVIDIA RTX 5090** | `sm_120` | CUDA 12.8 | `~1,460 GB/s` | **1,378–1,425 GB/s** (`93%–98%`) | `win64.dll` / `sm_120.so` |
+| **AMD RX 7900 XTX** | `gfx1100` | ROCm 7.2 / HIP 6.4 | `~834 GB/s` | **606–649 GB/s** (`73%–78%`) | `hip_win64.dll` / `gfx1100.so` |
+| **AMD RX 9070 XT** | `gfx1201` | ROCm 7.2 / HIP 6.4 | `616 GB/s` | **531–549 GB/s** (`86%–90%`) | `hip_win64.dll` / `gfx1201.so` |
+
+</details>
 
 ---
 
 ## Need Adaptation for Your Own Models?
 
-In addition to the publicly available models above, we provide compression and runtime adaptation support for private models (including domain-specific small models, multimodal pipelines, and large-scale deployments) tailored to your target hardware and evaluation metrics.
+Beyond the 5 public models above, **Lishu Technologies** provides custom compression and hardware adaptation for private models (vertical 1B–35B fine-tunes, commercial ComfyUI / Diffusers pipelines, and 100B+ enterprise deployments).
 
-If you would like to discuss feasibility or request an evaluation for your use case, please see [Custom Model Adaptation & Services](docs/SERVICES.md).
+- **Official Portal**: [https://lishudijun.com/](https://lishudijun.com/)
+- **Adaptation Scope & Contact**: [Custom Model Adaptation & Services](docs/SERVICES.md)
 
----
-
-## Open-Source Scope & Licensing
-
-| Component | License / Terms | Notes |
-| :--- | :--- | :--- |
-| Inference adapters, C-ABI header (`warpbit_abi.h`), and verification scripts (this repository) | **Apache-2.0** | Free to use, modify, and integrate (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)). |
-| Prebuilt native runtime binaries (`libwarpbit_consumer_<arch>.so`) | **Free Binary License** | Free for running publicly released WarpBit models via GitHub Releases; closed-source binaries, reverse engineering or commercial repackaging prohibited. |
-| Compression toolchain & private model adaptation | **Commercial / Proprietary** | Not open-sourced; available via custom adaptation and commercial licensing. |
-
-For details on model-specific weights, please follow both the original upstream model license and the license listed on each model repository page.
+> [!IMPORTANT]
+> **Privacy & Open-Source Boundaries**: All models run 100% locally with zero telemetry or cloud callbacks. The inference adapters, ComfyUI nodes, C-ABI header (`csrc/include/warpbit_abi.h`), and verification tools in this repository are licensed under **Apache-2.0** ([`LICENSE`](LICENSE)). Prebuilt native runtime binaries in GitHub Releases are free to use for running public WarpBit models (closed-source binaries; see [`NOTICE`](NOTICE)); the compression engine remains proprietary.

@@ -37,7 +37,7 @@ WarpBit provides model compression and runtime adaptation services for teams dep
 
 - **Email**: [founder@lishudijun.com](mailto:founder@lishudijun.com)
 - **WeChat**: `MG31t96`
-- **Portal**: [github.lishudijun.com](https://github.lishudijun.com)
+- **Portal**: [lishudijun.com](https://lishudijun.com/)
 - **Suggested information to include**:
   1. Model family / parameter size (e.g., Qwen / Wan / custom 7B fine-tune)
   2. Target GPU model & VRAM capacity (e.g., RTX 4090 24 GB, L4 24 GB, RTX 3060 12 GB, RX 7900 XTX 24 GB)

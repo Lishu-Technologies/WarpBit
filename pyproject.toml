@@ -44,7 +44,8 @@ dev = ["pytest>=8.0", "ruff>=0.6"]
 warpbit-verify = "warpbit_runtime.verify:main"
 
 [project.urls]
-Homepage = "https://github.com/Lishu-Technologies/WarpBit"
+Homepage = "https://lishudijun.com/"
+Repository = "https://github.com/Lishu-Technologies/WarpBit"
 Documentation = "https://github.com/Lishu-Technologies/WarpBit#readme"
 Services = "https://github.com/Lishu-Technologies/WarpBit/blob/main/docs/SERVICES.md"
 

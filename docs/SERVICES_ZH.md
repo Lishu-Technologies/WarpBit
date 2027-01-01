@@ -37,7 +37,7 @@
 
 - **商务邮箱**：[founder@lishudijun.com](mailto:founder@lishudijun.com)
 - **微信**：`MG31t96`
-- **主页**：[github.lishudijun.com](https://github.lishudijun.com)
+- **官网门户**：[lishudijun.com](https://lishudijun.com/)
 - **沟通时建议附带以下信息，便于快速评估**：
   1. 模型类型与参数规模（例如：自微调 7B/14B 模型、Wan/DiT 多模态模型等）
   2. 目标部署显卡型号与显存大小（例如：RTX 3060 12 GB、L4 24 GB、RTX 4090 24 GB、RX 7900 XTX 24 GB 等）
