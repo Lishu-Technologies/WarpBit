@@ -66,7 +66,7 @@ WarpBit 将旗舰级文本、视觉、视频、图像与 48 kHz 音乐模型的�
 | 模型 | 体积与显卡门槛 | 实测速度 | 质量表现 | 获取方式 |
 | :--- | :--- | :--- | :--- | :---: |
 | **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)**<br>*文本 + 视觉（MoE）* | `25.2 GiB`（省 `76%`）<br>16–24 GB 显卡（占 `15.7 GiB` 显存） | **`27.1 tok/s`** 解码<br>`1,493 tok/s` 预填充 | GSM8K `92.5%` · HumanEval `84.2%`<br>自带 `480 MiB` 视觉塔 | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF) · [魔搭](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
-| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*文本 + 视觉（Dense）* | `12.7 GiB`（省 `75%`）<br>16 GB 显卡（占 `13.3 GiB` 显存） | **`14.8 tok/s`** 解码<br>`669 tok/s` 预填充 | 数学与原版一致率 `94.1%`<br>看图任务 `4/4` 逐字一致（`308 MiB`） | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [魔搭](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*文本 + 视觉（Dense）* | 64 层骨干仅 **`7.75 GiB`**（完整文件 `12.7 GiB`，省 `75%`）<br>**12 GB 显卡可跑**（词表放 CPU 含视觉塔峰值 `9.96 GiB`；全显存 `13.3 GiB`） | **`14.8 tok/s`** 解码<br>`669 tok/s` 预填充 | 数学与原版一致率 `94.1%`<br>看图任务 `4/4` 逐字一致（`308 MiB`） | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [魔搭](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
 | **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)**<br>*双 14B 视频生成* | 双专家共 `13.4 GiB`（省 `75%`）<br>24 GB 双常驻 / 16 GB 单专家 | **`26.7 秒/步`**（`480P×49f`）<br>支持 8 步零合并 LoRA | 肉眼观感接近原版 BF16<br>附带 ComfyUI 一键工作流 | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
 | **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)**<br>*6B 旗舰图像生成* | `4.8 GiB`（主干省 `58%`）<br>8 GB 可跑主干 / 16 GB 全链免卸载 | **`14.7 秒`**（`1024×1024`）<br>原版 **`96%–99%`** 速度 | 高频细节保留 `99.5%`<br>中英文字不糊、皮肤自然、玻璃通透 | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
 | **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz 立体声音乐* | `3.7 GiB`（省 `53%`）<br>6–8 GB 普通显卡可跑 | **`0.90 秒`** 出 20 秒立体声<br>`22 倍` 实时速度 | `CLAP 0.993` · 咬字差异 `1.9%–7.4%`<br>高频空气感、混响尾音与声场完整 | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
@@ -119,8 +119,8 @@ warpbit-verify --check-bandwidth --json report.json
 
 | 显卡分档 | 已实测消费级显卡 | 推荐运行模型 |
 | :--- | :--- | :--- |
-| **入门档（`6–12 GB`）** | NVIDIA RTX 20 / 30 系（`RTX 2080 Ti`、`RTX 3060`） | `ACE-Step` 48 kHz 音乐、`Z-Image-Turbo` 主干、垂直定制小模型 |
-| **主流档（`16 GB`）** | NVIDIA RTX 40 / 50 系 · AMD Radeon RX 9000（`RX 9070 XT`） | `Qwen3.8-27B`、`Qwen4-35B-A3B`（配合内存映射）、`Z-Image` 全流程、`Wan2.2` 单专家 |
+| **入门档（`6–12 GB`）** | NVIDIA RTX 20 / 30 / 40 系（`RTX 2080 Ti`、`RTX 3060 12G`、`RTX 4070 12G`） | **`Qwen3.8-27B`**（含视觉塔峰值 `9.96 GiB`）、`ACE-Step` 48 kHz 音乐、`Z-Image-Turbo` 主干 |
+| **主流档（`16 GB`）** | NVIDIA RTX 40 / 50 系 · AMD Radeon RX 9000（`RX 9070 XT`） | `Qwen3.8-27B`（全显存 `13.3 GiB`）、`Qwen4-35B-A3B`（配合内存映射）、`Z-Image` 全流程、`Wan2.2` 单专家 |
 | **旗舰档（`24–32 GB`）** | NVIDIA RTX 4090 / 5090 / L4 · AMD Radeon RX 7000（`RX 7900 XTX`） | **全部 5 款旗舰模型全开**，支持 `Wan2.2` 双 14B 专家 + 双 8 步 LoRA 同卡常驻 |
 
 <details>

@@ -66,7 +66,7 @@ All figures below were measured directly on an **NVIDIA L4 (24 GB)** consumer-ar
 | Model | Size & GPU Needed | Measured Speed | Quality at a Glance | Download |
 | :--- | :--- | :--- | :--- | :---: |
 | **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)**<br>*Text + Vision (MoE)* | `25.2 GiB` (`-76%`)<br>16–24 GB GPU (`15.7 GiB` VRAM) | **`27.1 tok/s`** decode<br>`1,493 tok/s` prefill | `92.5%` GSM8K · `84.2%` HumanEval<br>Includes `480 MiB` vision tower | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
-| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*Text + Vision (Dense)* | `12.7 GiB` (`-75%`)<br>16 GB GPU (`13.3 GiB` VRAM) | **`14.8 tok/s`** decode<br>`669 tok/s` prefill | `94.1%` math agreement vs BF16<br>`4/4` verbatim vision match (`308 MiB`) | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
+| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*Text + Vision (Dense)* | `7.75 GiB` 64L backbone (`12.7 GiB` GGUF, `-75%`)<br>**12 GB GPU** (`9.96 GiB` peak incl. vision; `13.3 GiB` all-VRAM) | **`14.8 tok/s`** decode<br>`669 tok/s` prefill | `94.1%` math agreement vs BF16<br>`4/4` verbatim vision match (`308 MiB`) | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
 | **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)**<br>*Dual-14B Video* | `13.4 GiB` pair (`-75%`)<br>24 GB dual-resident / 16 GB single | **`26.7 s/step`** (`480P×49f`)<br>8-step runtime LoRA | Visually near-identical to BF16<br>Includes ComfyUI workflow JSON | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
 | **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)**<br>*6B Text-to-Image* | `4.8 GiB` (`-58%` DiT)<br>8 GB DiT / 16 GB full pipe | **`14.7 s`** (`1024×1024`)<br>**`96%–99%`** native speed | `99.5%` fine-detail retention<br>Crisp CN/EN text, skin & glass | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
 | **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz Stereo Music* | `3.7 GiB` (`-53%`)<br>6–8 GB GPUs | **`0.90 s`** → 20 s stereo<br>`22×` faster than real-time | `CLAP 0.993` · Vocal diff `1.9%–7.4%`<br>Air, reverb tail & stereo intact | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
@@ -119,8 +119,8 @@ Prebuilt native runtimes cover **6 consumer GPU generations** across **Windows x
 
 | GPU Tier | Supported Consumer Cards | What Runs Smoothly |
 | :--- | :--- | :--- |
-| **Entry (`6–12 GB`)** | NVIDIA RTX 20 / 30 Series (`RTX 2080 Ti`, `RTX 3060`) | `ACE-Step` 48 kHz Music, `Z-Image-Turbo` DiT, compact fine-tuned LLMs |
-| **Mainstream (`16 GB`)** | NVIDIA RTX 40 / 50 Series · AMD Radeon RX 9000 (`RX 9070 XT`) | `Qwen3.8-27B`, `Qwen4-35B-A3B` (with RAM mmap), `Z-Image` full pipeline, `Wan2.2` single-expert |
+| **Entry (`6–12 GB`)** | NVIDIA RTX 20 / 30 / 40 Series (`RTX 2080 Ti`, `RTX 3060 12G`, `RTX 4070 12G`) | **`Qwen3.8-27B`** (`9.96 GiB` peak incl. vision), `ACE-Step` 48 kHz Music, `Z-Image-Turbo` DiT |
+| **Mainstream (`16 GB`)** | NVIDIA RTX 40 / 50 Series · AMD Radeon RX 9000 (`RX 9070 XT`) | `Qwen3.8-27B` (all-VRAM `13.3 GiB`), `Qwen4-35B-A3B` (with RAM mmap), `Z-Image` full pipeline, `Wan2.2` single-expert |
 | **Flagship (`24–32 GB`)** | NVIDIA RTX 4090 / 5090 / L4 · AMD Radeon RX 7000 (`RX 7900 XTX`) | **All 5 flagship models** including `Wan2.2` dual-14B + 8-step LoRA resident in VRAM |
 
 <details>
