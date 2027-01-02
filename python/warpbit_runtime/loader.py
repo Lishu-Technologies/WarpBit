@@ -359,7 +359,7 @@ def resolve_native_library(
         "Could not auto-detect GPU architecture. Pass --lib /path/to/runtime or set WARPBIT_NATIVE_LIB.",
     )
     filename = expected_library_filename(str(target_arch))
-    cache_dir = Path.home() / ".cache" / "warpbit" / "lib"
+    cache_dir = Path.home() / ".cache" / "warpbit" / "v1.1.1"
 
     search_dirs: List[Path] = []
     env_dir = os.environ.get("WARPBIT_LIB_DIR", "").strip()
