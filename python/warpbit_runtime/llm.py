@@ -628,13 +628,10 @@ class LoadedWarpBitLLM:
             except ImportError:
                 from transformers.models.qwen4_exp.modeling_qwen4_exp import Qwen4ExpModel as _MMCls
 
-        class _RopeProxy:
-            def __init__(self, cfg: Any, vis: Any) -> None:
-                self.config = cfg
-                self.visual = vis
-                self.rope_deltas = None
-
-        proxy = _RopeProxy(self.full_config, self.vision_model)
+        proxy = object.__new__(_MMCls)
+        proxy.__dict__["config"] = self.full_config
+        proxy.__dict__["visual"] = self.vision_model
+        proxy.__dict__["rope_deltas"] = None
         pos_ids, rope_deltas = _MMCls.get_rope_index(
             proxy,
             input_ids=input_ids,
@@ -968,9 +965,11 @@ def _load_mmproj_vision_tower(
             opaque_mods.append(mod)
             _set_nested_attr(vis_model, mod_path, mod)
 
-    # Materialize rotary pos emb buffers (inv_freq) on device
+    # Materialize rotary pos emb buffers (inv_freq & original_inv_freq) on device
     for name, buf in list(vis_model.named_buffers()):
-        if getattr(buf, "is_meta", False) and name.endswith("rotary_pos_emb.inv_freq"):
+        if getattr(buf, "is_meta", False) and (
+            name.endswith("rotary_pos_emb.inv_freq") or name.endswith("rotary_pos_emb.original_inv_freq")
+        ):
             dim = int(vcfg.hidden_size) // int(vcfg.num_heads) // 2
             inv_freq = 1.0 / (10000.0 ** (torch.arange(0, dim, 2, dtype=torch.float32, device=device) / float(dim)))
             _assign_param_or_buf(vis_model, name, inv_freq)
