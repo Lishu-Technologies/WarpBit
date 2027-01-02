@@ -21,6 +21,7 @@
 
 ## Key Notes
 - Supports zero-merge runtime attachment of 8-step acceleration LoRAs without modifying compressed weights.
+- **Low-VRAM Tiered Loading**: Recommended VRAM remains **24 GB dual-resident / 16 GB single-expert**. On tighter GPUs (e.g. 12 GB), `ComfyUI-WarpBit` (`memory_mode: auto`) automatically switches to double-buffered **pinned-RAM per-layer streaming** (`disk -> pinned RAM once at load -> 2-slot async GPU staging`), preventing OOM with **reduced generation speed** (PCIe H2D transfer overhead).
 
 ## Upstream License Notice
 Please comply with the original upstream Wan2.2 model license and the terms listed on the model repository page.

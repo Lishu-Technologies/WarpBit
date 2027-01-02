@@ -26,7 +26,7 @@ _PY_ROOT = _REPO_ROOT / "python"
 if _PY_ROOT.is_dir() and str(_PY_ROOT) not in sys.path:
     sys.path.insert(0, str(_PY_ROOT))
 
-from warpbit_runtime.adapters import create_torch_linear_module  # noqa: E402
+from warpbit_runtime.adapters import PinnedStreamEngine, create_torch_linear_module  # noqa: E402
 from warpbit_runtime.gguf_loader import load_gguf_tensors_for_runtime, parse_gguf_v3  # noqa: E402
 from warpbit_runtime.loader import ConsumerRuntime  # noqa: E402
 
@@ -266,6 +266,7 @@ def bind_warpbit_linears_into_module(
     remap_wan_diffusers: bool = False,
     remap_zimage_diffusers: bool = False,
     remap_acestep15_diffusers: bool = False,
+    memory_mode: str = "auto",
 ) -> Tuple[int, int]:
     """Bind all quantized linears and dense parameters from a WarpBit GGUF into `model_module`.
 
@@ -275,10 +276,14 @@ def bind_warpbit_linears_into_module(
     import torch
 
     rt = runtime or _get_shared_runtime()
-    parsed, dense_state, quant_linears = load_gguf_tensors_for_runtime(gguf_path, rt, device=device)
+    parsed, dense_state, quant_linears = load_gguf_tensors_for_runtime(
+        gguf_path, rt, device=device, memory_mode=memory_mode
+    )
     do_wan = bool(remap_wan_diffusers) and _is_wan_diffusers_gguf(parsed)
     do_zimg = bool(remap_zimage_diffusers) and _is_zimage_diffusers_gguf(parsed)
     do_ace = bool(remap_acestep15_diffusers) and _is_acestep15_diffusers_gguf(parsed)
+    is_streaming = any(spec.get("memory_mode") == "pinned_stream" for spec in quant_linears.values())
+    stream_engine = PinnedStreamEngine(device=device) if is_streaming else None
 
     def _norm_target(name: str) -> str:
         clean = name[len("diffusion_model.") :] if name.startswith("diffusion_model.") else name
@@ -305,6 +310,7 @@ def bind_warpbit_linears_into_module(
             rot_signs=spec["rot_signs"],
             rot_block=spec["rot_block"],
             bias=bias_ten,
+            stream_engine=stream_engine if spec.get("memory_mode") == "pinned_stream" else None,
         )
 
     bound_prefixes: set[str] = set()
@@ -359,6 +365,14 @@ def bind_warpbit_linears_into_module(
     lingering_meta.extend(n for n, b in model_module.named_buffers() if getattr(b, "is_meta", False))
     if lingering_meta:
         raise RuntimeError(f"Unmaterialized meta tensors remain after GGUF bind: {lingering_meta[:10]}")
+
+    if stream_engine is not None:
+        stream_engine.allocate_slots()
+        print(
+            f"[ComfyUI-WarpBit] PinnedStreamEngine active: {stream_engine.num_layers} layers in pinned RAM, "
+            f"GPU staging={stream_engine.staging_bytes / (1024**2):.1f} MiB (2 ping-pong slots)",
+            flush=True,
+        )
 
     return len(bound_prefixes), len(cleaned_dense)
 
@@ -446,6 +460,7 @@ class WarpBitLoaderGGUF:
             },
             "optional": {
                 "base_model": ("MODEL",),
+                "memory_mode": (["auto", "resident", "pinned_stream"], {"default": "auto"}),
             },
         }
 
@@ -454,7 +469,7 @@ class WarpBitLoaderGGUF:
     CATEGORY = "WarpBit"
     TITLE = "WarpBit GGUF Diffusion Loader"
 
-    def load_unet(self, unet_name: str, base_model=None):
+    def load_unet(self, unet_name: str, base_model=None, memory_mode: str = "auto"):
         import comfy.model_detection  # type: ignore
         import comfy.model_management as mm  # type: ignore
         import comfy.model_patcher  # type: ignore
@@ -496,6 +511,7 @@ class WarpBitLoaderGGUF:
             remap_wan_diffusers=(mode == "wan"),
             remap_zimage_diffusers=(mode == "zimage"),
             remap_acestep15_diffusers=False,
+            memory_mode=memory_mode,
         )
         print(
             f"[ComfyUI-WarpBit] Loaded {gguf_path.name} (mode={mode}) -> {n_q} native quantized linears + {n_d} dense tensors "

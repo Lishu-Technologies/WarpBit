@@ -25,5 +25,8 @@
 | WikiText-2 PPL | `8 x 2048` window | `6.39` |
 | Vision (`mmproj`) E2E VLM | 4-task suite (OCR / chart / count / spatial) | `4/4` exact match vs BF16 (`top1 = 98.96%`) |
 
+## Low-VRAM Tiered Loading Note
+- Recommended VRAM remains **12 GB** (CPU vocab/head, `9.96 GiB` peak) / **16 GB+** (all-VRAM, `13.28 GiB` peak). On 12 GB GPUs, `token_embd` and `lm_head` automatically stream from CPU memory (chunked PCIe transfer), saving VRAM at **slightly reduced decode speed** compared to all-VRAM mode.
+
 ## Upstream License Notice
 Please comply with the original upstream Qwen model license and the terms listed on the model repository page.

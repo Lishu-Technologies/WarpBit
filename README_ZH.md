@@ -72,6 +72,9 @@ WarpBit 将旗舰级文本、视觉、视频、图像与 48 kHz 音乐模型的�
 | **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz 立体声音乐* | `3.7 GiB`（省 `53%`）<br>6–8 GB 普通显卡可跑 | **`0.90 秒`** 出 20 秒立体声<br>`22 倍` 实时速度 | `CLAP 0.993` · 咬字差异 `1.9%–7.4%`<br>高频空气感、混响尾音与声场完整 | [HF](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) · [魔搭](https://modelscope.cn/models/jugan96/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
 
 > [!NOTE]
+> **低显存自动分层加载说明**：上表推荐显存为全显存常驻全速口径，保持不变。对于视频 / 图像 / 音乐模型（`Wan2.2`、`Z-Image-Turbo`、`ACE-Step`），当空闲显存不足以容纳“模型 + 激活余量”时，`ComfyUI-WarpBit`（默认 `memory_mode: auto`）会**自动切换为双缓冲锁页内存按层流式加载**（加载时读 1 次进 pinned-RAM → 推理每步经 PCIe DMA 异步搬入 GPU 2 槽暂存区），**避免 OOM 但生成速度会降低**。对于大模型，当前已支持 `PLE` 零拷贝 `mmap` 与 `embed`/`lm_head` CPU 分块流式（同样显存更低、速度略降）；`Qwen4` 路由专家动态热/冷换入将在后续原生运行库版本补齐。
+
+> [!NOTE]
 > **评测口径说明**：`Qwen4-35B-A3B` 的 `HumanEval`（164 题）、`ARC-Challenge`（1,172 题）与 `GPQA-Diamond`（198 题）为全量集实测；`GSM8K`（200 题）与 `MMLU-Pro`（420 题）为固定样本子集，均通过标准 `lm-evaluation-harness` 实测。
 
 ---

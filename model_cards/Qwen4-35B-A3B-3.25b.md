@@ -27,5 +27,8 @@
 | MMLU-Pro | Fixed subset (`N=420`) | `46.90%` |
 | WikiText-2 PPL | Standard evaluation | `7.70` |
 
+## Low-VRAM Tiered Loading Note
+- Recommended VRAM remains **16–24 GB** (`15.74 GiB` peak + `~10.1 GiB` host RAM `mmap` PLE). On tighter GPUs, `PLE` stays zero-copy `mmap` and `embed`/`lm_head` can stream from CPU memory (chunked PCIe transfer) at **reduced speed**. Dynamic per-expert hot/cold GPU-RAM swapping for routed MoE experts is planned for the next native runtime release.
+
 ## Upstream License Notice
 Please comply with the original upstream Qwen model license and the terms listed on the model repository page.

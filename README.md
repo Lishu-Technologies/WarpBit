@@ -72,6 +72,9 @@ All figures below were measured directly on an **NVIDIA L4 (24 GB)** consumer-ar
 | **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz Stereo Music* | `3.7 GiB` (`-53%`)<br>6–8 GB GPUs | **`0.90 s`** → 20 s stereo<br>`22×` faster than real-time | `CLAP 0.993` · Vocal diff `1.9%–7.4%`<br>Air, reverb tail & stereo intact | [HF](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
 
 > [!NOTE]
+> **Low-VRAM Tiered Loading**: Recommended VRAM figures above are for full GPU-resident speed. When free VRAM is below model + activation headroom (e.g. running `Wan2.2`, `Z-Image-Turbo`, or `ACE-Step` on tighter consumer GPUs), `ComfyUI-WarpBit` (`memory_mode: auto`) **automatically switches to double-buffered pinned-RAM per-layer streaming** (`disk -> pinned CPU RAM once at load -> 2-slot async GPU DMA per step`), avoiding OOM at **reduced generation speed**. For LLMs, `PLE` tables use zero-copy `mmap` and `embed`/`lm_head` support CPU chunked streaming (recommended VRAM unchanged; lower speed on CPU placement). Full MoE routed-expert dynamic hot/cold swapping is planned for the next native runtime release.
+
+> [!NOTE]
 > **Evaluation scope**: For `Qwen4-35B-A3B`, `HumanEval` (164), `ARC-Challenge` (1,172), and `GPQA-Diamond` (198) are full-set runs; `GSM8K` (200) and `MMLU-Pro` (420) are fixed-subset runs via standard `lm-evaluation-harness`.
 
 ---

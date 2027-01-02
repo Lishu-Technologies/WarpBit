@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import math
 import mmap
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -250,22 +251,82 @@ def derive_deterministic_randsign(
     return bits.to(device=device, dtype=torch.float32).contiguous()
 
 
+VALID_MEMORY_MODES = ("auto", "resident", "pinned_stream")
+DEFAULT_STREAM_HEADROOM_GIB = 5.0
+
+
+def select_memory_mode(
+    model_bytes: int,
+    device: str = "cuda",
+    memory_mode: str = "auto",
+    headroom_gib: Optional[float] = None,
+    free_vram_bytes: Optional[int] = None,
+) -> Tuple[str, int, int]:
+    """Choose `resident` vs `pinned_stream` based on real free GPU VRAM headroom.
+
+    Returns `(selected_mode, free_vram_bytes, required_bytes)`.
+    """
+    mode = (memory_mode or "auto").strip().lower()
+    _demand(mode in VALID_MEMORY_MODES, f"Unsupported memory_mode '{memory_mode}'; choose from {VALID_MEMORY_MODES}.")
+    if headroom_gib is None:
+        env_hr = os.environ.get("WARPBIT_STREAM_HEADROOM_GIB", "").strip()
+        headroom_gib = float(env_hr) if env_hr else DEFAULT_STREAM_HEADROOM_GIB
+    headroom_bytes = max(0, int(float(headroom_gib) * (1024**3)))
+    required_bytes = int(model_bytes) + headroom_bytes
+
+    if free_vram_bytes is None:
+        import torch
+
+        dev = torch.device(device)
+        if dev.type == "cuda" and torch.cuda.is_available():
+            dev_idx = 0 if dev.index is None else int(dev.index)
+            free_vram_bytes, _ = torch.cuda.mem_get_info(dev_idx)
+        else:
+            free_vram_bytes = 0
+
+    if mode != "auto":
+        return mode, int(free_vram_bytes), required_bytes
+    if int(free_vram_bytes) >= required_bytes:
+        return "resident", int(free_vram_bytes), required_bytes
+    return "pinned_stream", int(free_vram_bytes), required_bytes
+
+
 def load_gguf_tensors_for_runtime(
     gguf_path: str | Path,
     runtime: ConsumerRuntime,
     device: str = "cuda",
+    memory_mode: str = "auto",
+    headroom_gib: Optional[float] = None,
 ) -> Tuple[ParsedGGUF, Dict[str, Any], Dict[str, Dict[str, Any]]]:
     """Load dense weights and quantized descriptors from a WarpBit GGUF file.
 
-    Returns:
-      - `parsed`: parsed GGUF header metadata
-      - `dense_state`: dict of standard dense tensors (norms, biases, embeddings, non-quantized params)
-      - `quant_linears`: dict keyed by module prefix (without `.weight`) containing GPU buffers & tier metadata
+    In `resident` mode, quantized tensors reside directly on `device`.
+    In `pinned_stream` mode (auto-selected when free VRAM < model + headroom),
+    quantized payloads stay in page-locked CPU RAM to minimize VRAM footprint.
     """
     import torch
 
     parsed = parse_gguf_v3(gguf_path)
     load_embedded_codebooks(parsed, runtime)
+
+    total_payload_bytes = sum(
+        ent.nbytes for name, ent in parsed.tensors.items() if not name.startswith("warpbit.")
+    )
+    resolved_mode, free_vram, req_vram = select_memory_mode(
+        model_bytes=total_payload_bytes,
+        device=device,
+        memory_mode=memory_mode,
+        headroom_gib=headroom_gib,
+    )
+    use_pinned = resolved_mode == "pinned_stream"
+    if use_pinned:
+        print(
+            f"[WarpBit] Auto/selected pinned_stream mode for {parsed.path.name}: "
+            f"model={total_payload_bytes / (1024**3):.2f} GiB, "
+            f"free_vram={free_vram / (1024**3):.2f} GiB, "
+            f"required_with_headroom={req_vram / (1024**3):.2f} GiB",
+            flush=True,
+        )
 
     dense_state: Dict[str, Any] = {}
     quant_linears: Dict[str, Dict[str, Any]] = {}
@@ -292,7 +353,8 @@ def load_gguf_tensors_for_runtime(
                     ten = _dense_bytes_to_torch(raw, ent.shape, ent.tid)
                     if name.endswith(".rot_signs") or name.endswith(".rs"):
                         prefix = name.rsplit(".", 1)[0]
-                        rot_signs[prefix] = ten.to(device=device, dtype=torch.float32).contiguous()
+                        rs_cpu = ten.to(dtype=torch.float32).contiguous()
+                        rot_signs[prefix] = rs_cpu.pin_memory() if use_pinned else rs_cpu.to(device=device).contiguous()
                     else:
                         dense_state[name] = ten
                 elif ent.tid in _G32_TIDS:
@@ -301,14 +363,23 @@ def load_gguf_tensors_for_runtime(
                     pay_np, sc_np = repack_g32_aos_to_soa(raw, rows, cols, ent.tid)
                     prefix = name[:-7] if name.endswith(".weight") else name
                     tier = GGML_TYPE_SPECS[ent.tid][3]
+                    pay_t = torch.from_numpy(pay_np)
+                    sc_t = torch.from_numpy(sc_np)
+                    if use_pinned:
+                        pay_t = pay_t.contiguous().pin_memory()
+                        sc_t = sc_t.contiguous().pin_memory()
+                    else:
+                        pay_t = pay_t.to(device=device).contiguous()
+                        sc_t = sc_t.to(device=device).contiguous()
                     quant_linears[prefix] = {
                         "tier": tier,
                         "out_features": rows,
                         "in_features": cols,
-                        "weight_payload": torch.from_numpy(pay_np).to(device=device).contiguous(),
-                        "scales": torch.from_numpy(sc_np).to(device=device).contiguous(),
+                        "weight_payload": pay_t,
+                        "scales": sc_t,
                         "rot_signs": None,
                         "rot_block": 0,
+                        "memory_mode": resolved_mode,
                     }
                 elif ent.tid in _TRELLIS_TIDS:
                     _demand(len(ent.shape) == 2, f"Expected 2D weight for Trellis tensor {name}, got {ent.shape}")
@@ -316,14 +387,20 @@ def load_gguf_tensors_for_runtime(
                     prefix = name[:-7] if name.endswith(".weight") else name
                     tier = GGML_TYPE_SPECS[ent.tid][3]
                     raw_u8 = np.frombuffer(raw, dtype=np.uint8).copy()
+                    pay_t = torch.from_numpy(raw_u8)
+                    if use_pinned:
+                        pay_t = pay_t.contiguous().pin_memory()
+                    else:
+                        pay_t = pay_t.to(device=device).contiguous()
                     quant_linears[prefix] = {
                         "tier": tier,
                         "out_features": rows,
                         "in_features": cols,
-                        "weight_payload": torch.from_numpy(raw_u8).to(device=device).contiguous(),
+                        "weight_payload": pay_t,
                         "scales": None,
                         "rot_signs": None,
                         "rot_block": trellis_rot_block,
+                        "memory_mode": resolved_mode,
                     }
                 else:
                     raise RuntimeError(f"Unsupported GGML tensor type id={ent.tid} on tensor '{name}'")
@@ -336,11 +413,13 @@ def load_gguf_tensors_for_runtime(
         for prefix, spec in quant_linears.items():
             if spec["tier"] in (WbTier.T20, WbTier.T3B2) and spec["rot_signs"] is None:
                 key_str = rs_key_fmt.format(expert_role=expert_role, layer_name=prefix)
-                spec["rot_signs"] = derive_deterministic_randsign(
+                rs_dev = "cpu" if use_pinned else device
+                rs_t = derive_deterministic_randsign(
                     ncols=int(spec["in_features"]),
                     seed_prefix=rs_prefix,
                     key_str=key_str,
-                    device=device,
+                    device=rs_dev,
                 )
+                spec["rot_signs"] = rs_t.pin_memory() if use_pinned else rs_t
 
     return parsed, dense_state, quant_linears

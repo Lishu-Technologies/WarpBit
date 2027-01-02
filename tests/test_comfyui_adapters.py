@@ -155,3 +155,104 @@ def test_openai_multimodal_message_extraction() -> None:
     assert imgs[0].startswith("data:image/png;base64,")
     assert msgs[1]["content"][0] == {"type": "image"}
     assert msgs[1]["content"][1] == {"type": "text", "text": "What is shown?"}
+
+
+def test_select_memory_mode_auto_and_override() -> None:
+    from warpbit_runtime.gguf_loader import select_memory_mode
+
+    gb = 1024**3
+    # 7.40 GiB model + 5.0 GiB headroom = 12.40 GiB needed -> 11.2 GiB free triggers pinned_stream
+    mode, free_b, req_b = select_memory_mode(
+        int(7.4 * gb), memory_mode="auto", headroom_gib=5.0, free_vram_bytes=int(11.2 * gb)
+    )
+    assert mode == "pinned_stream"
+    assert free_b < req_b
+
+    # 22.0 GiB free stays resident
+    mode_hi, _, _ = select_memory_mode(
+        int(7.4 * gb), memory_mode="auto", headroom_gib=5.0, free_vram_bytes=int(22.0 * gb)
+    )
+    assert mode_hi == "resident"
+
+    # Explicit overrides win
+    assert select_memory_mode(int(7.4 * gb), memory_mode="resident", free_vram_bytes=int(4.0 * gb))[0] == "resident"
+    assert select_memory_mode(int(7.4 * gb), memory_mode="pinned_stream", free_vram_bytes=int(24.0 * gb))[0] == "pinned_stream"
+
+
+def test_pinned_stream_engine_gpu_parity_and_no_vram_pull() -> None:
+    import pytest
+    from warpbit_runtime.adapters import PinnedStreamEngine, create_torch_linear_module
+    from warpbit_runtime.loader import WbTier
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA GPU required for PinnedStreamEngine test")
+
+    class _FakeG32Runtime:
+        """Minimal echo runtime verifying exact raw pointers & bytes delivered to kernel."""
+
+        def __init__(self) -> None:
+            self.seen: list[tuple[int, int]] = []
+            self._stream = 0
+
+        def set_stream(self, s: int) -> None:
+            self._stream = s
+
+        def g32_linear_ptrs(self, dtype, tier, m, n, k, x_ptr, pay_ptr, sc_ptr, bias_ptr, y_ptr) -> None:
+            # Read payload byte & scale directly on GPU via ctypes/torch is avoided;
+            # verify the exact staged tensors match via PinnedStreamEngine.acquire_and_prefetch below.
+            self.seen.append((pay_ptr, sc_ptr))
+
+    engine = PinnedStreamEngine(device="cuda:0")
+    rng = torch.Generator().manual_seed(7)
+    layers_cpu = []
+    mods = []
+    rt = _FakeG32Runtime()
+    for _ in range(6):
+        pay = torch.randint(0, 255, (1024, 16), generator=rng, dtype=torch.uint8)
+        sc = torch.randn(1024, generator=rng, dtype=torch.float16)
+        layers_cpu.append((pay, sc))
+        mods.append(
+            create_torch_linear_module(
+                runtime=rt,
+                tier=WbTier.H4,
+                out_features=64,
+                in_features=512,
+                weight_payload=pay,
+                scales=sc,
+                stream_engine=engine,
+            )
+        )
+
+    engine.allocate_slots()
+    # Confirm staging pool is only 2 slots, NOT 6 layers
+    assert engine.staging_bytes == 2 * (1024 * 16 + 1024 * 2)
+
+    # Confirm model.to("cuda:0") does NOT pull pinned CPU weights onto GPU VRAM
+    container = nn.ModuleList(mods)
+    m0 = torch.cuda.memory_allocated()
+    container.to("cuda:0")
+    m1 = torch.cuda.memory_allocated()
+    assert m1 == m0
+    assert all(m.is_streaming for m in mods)
+
+    # Verify bitwise exactness across 3 full passes (including out-of-order jump!)
+    cs = torch.cuda.current_stream()
+    for order in ([0, 1, 2, 3, 4, 5], [0, 3, 1, 5, 2, 4], [5, 4, 3, 2, 1, 0]):
+        for idx in order:
+            slot, pay_gpu, sc_gpu, _ = engine.acquire_and_prefetch(idx, cs)
+            ref_pay, ref_sc = layers_cpu[idx]
+            assert torch.equal(pay_gpu.cpu(), ref_pay.view(-1))
+            assert torch.equal(sc_gpu.cpu(), ref_sc.view(-1))
+            engine.release(slot, cs)
+    torch.cuda.synchronize()
+    m2 = torch.cuda.memory_allocated()
+    assert m2 == m0
+
+    # Also verify forward() executes cleanly through all streaming layers with zero allocations/errors
+    x = torch.randn(2, 512, device="cuda:0", dtype=torch.bfloat16)
+    for m in mods:
+        y = m(x)
+        assert tuple(y.shape) == (2, 64)
+    torch.cuda.synchronize()
+    assert len(rt.seen) == 6
+

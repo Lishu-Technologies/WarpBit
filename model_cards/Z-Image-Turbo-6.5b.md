@@ -19,5 +19,8 @@
 | Same-Seed Latent Cosine vs BF16 | `0.971` |
 | Reload Consistency Diff | `0.0` |
 
+## Key Notes
+- **Low-VRAM Tiered Loading**: Recommended VRAM remains **8 GB (DiT-only) / 16 GB (full pipeline)**. On tighter GPUs, `ComfyUI-WarpBit` (`memory_mode: auto`) automatically switches to double-buffered **pinned-RAM per-layer streaming** (`disk -> pinned RAM once at load -> 2-slot async GPU staging`), preventing OOM with **reduced generation speed**.
+
 ## Upstream License Notice
 Please comply with the original upstream Z-Image-Turbo model license and the terms listed on the model repository page.
