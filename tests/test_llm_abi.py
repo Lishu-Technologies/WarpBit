@@ -41,3 +41,12 @@ def test_chat_prompt_fallback_formatting():
 
     out = _format_chat_prompt(_DummyLLM(), [{"role": "user", "content": "hello"}])  # type: ignore[arg-type]
     assert "user: hello" in out and out.endswith("assistant:")
+
+
+def test_opaque_mmap_table_exposes_cpu_weight_device():
+    import torch
+    from warpbit_runtime.llm import OpaqueMmapTable
+
+    tbl = OpaqueMmapTable(0, None, torch.bfloat16, None, None)  # type: ignore[arg-type]
+    assert hasattr(tbl, "weight")
+    assert tbl.weight.device.type == "cpu"

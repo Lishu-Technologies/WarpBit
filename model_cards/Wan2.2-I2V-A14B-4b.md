@@ -4,6 +4,7 @@
 - **Format**: Compressed GGUF (`7.40 GiB + 6.01 GiB = 13.41 GiB`, combined backbone avg `3.82 bpw`)
 - **Download**:
   - HuggingFace: https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF
+  - ModelScope: https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-4b-GGUF
 - **ComfyUI 1-Click Support**: Clone this repository into `ComfyUI/custom_nodes/ComfyUI-WarpBit` and load via `WarpBitLoaderGGUF` + `WarpBitRuntimeLoRALoader` (Windows `.dll` & Linux `.so` auto-downloaded on first run).
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)

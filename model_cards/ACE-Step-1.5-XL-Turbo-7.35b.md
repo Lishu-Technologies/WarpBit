@@ -4,7 +4,8 @@
 - **Format**: Single-file compressed GGUF (`3.67 GiB`)
 - **Download**:
   - HuggingFace: https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF
-- **ComfyUI 1-Click Support**: Clone this repository into `ComfyUI/custom_nodes/ComfyUI-WarpBit` and load via `WarpBitLoaderGGUF` (Windows `.dll` & Linux `.so` auto-downloaded on first run).
+  - ModelScope: https://modelscope.cn/models/jugan96/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF
+- **ComfyUI 1-Click Support**: Clone this repository into `ComfyUI/custom_nodes/ComfyUI-WarpBit` and load via `UNETLoader` (`acestep_v1.5_xl_turbo_bf16.safetensors`) + `WarpBitACEStepPatcher` (Windows `.dll` & Linux `.so` auto-downloaded on first run).
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)
 

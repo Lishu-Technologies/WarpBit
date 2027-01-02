@@ -471,8 +471,8 @@ class WarpBitLoaderGGUF:
             if base_model is None:
                 raise RuntimeError(
                     f"'{gguf_path.name}' is an ACE-Step 1.5 XL DiT decoder-only GGUF. "
-                    "ComfyUI's ACE-Step 1.5 pipeline also requires the lightweight official condition encoder "
-                    "(e.g. `acestep_v1.5_turbo.safetensors`). Connect a `UNETLoader` into `WarpBitACEStepPatcher` "
+                    "ComfyUI's ACE-Step 1.5 pipeline also requires the official XL condition encoder "
+                    "(e.g. `acestep_v1.5_xl_turbo_bf16.safetensors`). Connect a `UNETLoader` into `WarpBitACEStepPatcher` "
                     "(or pass it into `base_model` here) to replace the 7.8 GiB BF16 decoder with this 3.67 GiB "
                     "WarpBit GGUF decoder in-place."
                 )

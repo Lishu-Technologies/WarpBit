@@ -356,6 +356,7 @@ class OpaqueMmapTable(nn.Module):
         self._act_dtype = act_dtype
         self._mm_ref = mm_ref
         self._fh_ref = fh_ref
+        self.register_buffer("weight", torch.empty(0, dtype=act_dtype, device="cpu"), persistent=False)
 
     def close(self) -> None:
         if self._handle:
@@ -982,6 +983,31 @@ def _load_mmproj_vision_tower(
     return vis_model, full_cfg, mm_v, fh_v
 
 
+def _load_multimodal_processor(meta_p: Path, tokenizer: Any) -> Any:
+    """Load multimodal image+text processor without requiring optional server-only deps (e.g. xgrammar)."""
+    from transformers import AutoImageProcessor, AutoProcessor
+
+    try:
+        return AutoProcessor.from_pretrained(str(meta_p), trust_remote_code=True)
+    except ImportError:
+        img_proc = AutoImageProcessor.from_pretrained(str(meta_p), trust_remote_code=False)
+        vid_proc = None
+        try:
+            from transformers import AutoVideoProcessor
+
+            vid_proc = AutoVideoProcessor.from_pretrained(str(meta_p), trust_remote_code=False)
+        except Exception:
+            vid_proc = None
+        from transformers import Qwen3VLProcessor
+
+        return Qwen3VLProcessor(
+            image_processor=img_proc,
+            tokenizer=tokenizer,
+            video_processor=vid_proc,
+            chat_template=getattr(tokenizer, "chat_template", None),
+        )
+
+
 def load_warpbit_llm(
     gguf_path: Path | str,
     meta_dir: Optional[Path | str] = None,
@@ -1014,12 +1040,12 @@ def load_warpbit_llm(
     eff_vocab_dev = ("cpu" if total_vram_gib <= 14.5 else "gpu") if vocab_device == "auto" else vocab_device
     eff_head_dev = ("cpu" if total_vram_gib <= 14.5 else "gpu") if head_device == "auto" else head_device
 
-    from transformers import AutoProcessor, AutoTokenizer
+    from transformers import AutoTokenizer
 
     tok_dir = meta_p
     if not (tok_dir / "tokenizer.json").is_file() and (tok_dir / "tokenizer-compat" / "tokenizer.json").is_file():
         tok_dir = tok_dir / "tokenizer-compat"
-    tokenizer = AutoTokenizer.from_pretrained(str(tok_dir), trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(str(tok_dir), trust_remote_code=(tok_dir == meta_p))
 
     fh = gguf_p.open("rb")
     mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
@@ -1052,7 +1078,7 @@ def load_warpbit_llm(
         vision_model, full_cfg, mm_vis, fh_vis = _load_mmproj_vision_tower(
             resolved_mmproj, arch, meta_p, rt, wb_dtype, act_dtype, device, opaque_mods
         )
-        processor = AutoProcessor.from_pretrained(str(meta_p), trust_remote_code=True)
+        processor = _load_multimodal_processor(meta_p, tokenizer)
 
     torch.cuda.empty_cache()
     gc.collect()
@@ -1347,7 +1373,10 @@ def _load_qwen4exp_backbone(
     ple_table = OpaqueMmapTable(tbl_h, rt, act_dtype, mm, fh)
     ple_table._keep_views = (sh_views, hot_ids_np, hot_h8_vw)  # type: ignore[attr-defined]
     opaque_mods.append(ple_table)
-    ple_mod.embeddings = ple_table
+    if hasattr(ple_mod, "ngram_embedding"):
+        ple_mod.ngram_embedding = ple_table
+    else:
+        ple_mod.embeddings = ple_table
 
     # 2. Load embeddings, output_norm, and all 40 layers (dense + routed MoE)
     emb_w: Optional[torch.Tensor] = None
@@ -1559,6 +1588,12 @@ def _load_qwen4exp_backbone(
 
     _demand(emb_w is not None and lm_w is not None, "Missing Qwen4 embeddings.")
     model.embed_tokens = nn.Embedding(1, d_in, dtype=act_dtype, device=device)
+    meta_left = [
+        n
+        for n, p in list(model.named_parameters()) + list(model.named_buffers())
+        if getattr(p, "is_meta", False)
+    ]
+    _demand(len(meta_left) == 0, f"Unresolved Qwen4 meta tensors remain: {meta_left[:8]}")
     for p in model.parameters():
         p.requires_grad_(False)
     model.eval()

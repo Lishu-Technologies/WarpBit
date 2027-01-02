@@ -4,6 +4,7 @@
 - **Format**: Single-file compressed GGUF (`4.80 GiB`)
 - **Download**:
   - HuggingFace: https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF
+  - ModelScope: https://modelscope.cn/models/jugan96/Z-Image-Turbo-WarpBit-6.5b-GGUF
 - **ComfyUI 1-Click Support**: Clone this repository into `ComfyUI/custom_nodes/ComfyUI-WarpBit` and load via `WarpBitLoaderGGUF` (Windows `.dll` & Linux `.so` auto-downloaded on first run).
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)
