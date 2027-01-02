@@ -9,9 +9,11 @@ Requires zero external C++/CUDA compilation and zero `fla`/`causal-conv1d` wheel
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import gc
 import hashlib
+import io
 import json
 import math
 import mmap
@@ -21,7 +23,7 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -222,9 +224,11 @@ class OpaqueWeightLinear(nn.Module):
         wb_dtype: WbDtype,
         act_dtype: torch.dtype,
         bias: Optional[torch.Tensor] = None,
+        orig_in_features: Optional[int] = None,
     ) -> None:
         super().__init__()
         self.in_features = int(in_features)
+        self.orig_in_features = int(orig_in_features) if orig_in_features is not None else int(in_features)
         self.out_features = int(out_features)
         self._handle = int(handle)
         self._rt = runtime
@@ -249,7 +253,12 @@ class OpaqueWeightLinear(nn.Module):
     @torch.inference_mode()
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         orig_shape = x.shape
-        x2d = x.reshape(-1, self.in_features)
+        x2d = x.reshape(-1, int(orig_shape[-1]))
+        if x2d.shape[-1] < self.in_features:
+            pad_cols = self.in_features - int(x2d.shape[-1])
+            x2d = F.pad(x2d, (0, pad_cols), value=0.0)
+        elif x2d.shape[-1] > self.in_features:
+            x2d = x2d[:, : self.in_features]
         if x2d.dtype != self._act_dtype or not x2d.is_contiguous():
             x2d = x2d.to(dtype=self._act_dtype).contiguous()
         m = int(x2d.shape[0])
@@ -512,6 +521,33 @@ def verify_native_gdn_kernels_active(
     return bound
 
 
+def _coerce_pil_images(images: Sequence[Any]) -> List[Any]:
+    from PIL import Image
+
+    out: List[Any] = []
+    for item in images:
+        if isinstance(item, Image.Image):
+            out.append(item.convert("RGB"))
+            continue
+        if isinstance(item, Path):
+            with Image.open(item) as im:
+                out.append(im.convert("RGB"))
+            continue
+        if isinstance(item, str):
+            if item.startswith("data:image/"):
+                _, b64 = item.split(",", 1)
+                with Image.open(io.BytesIO(base64.b64decode(b64))) as im:
+                    out.append(im.convert("RGB"))
+                continue
+            p = Path(item).expanduser()
+            _demand(p.is_file(), f"Image file not found: {p}")
+            with Image.open(p) as im:
+                out.append(im.convert("RGB"))
+            continue
+        raise TypeError(f"Unsupported image input type: {type(item).__name__}")
+    return out
+
+
 @dataclass
 class LoadedWarpBitLLM:
     arch: str
@@ -527,26 +563,32 @@ class LoadedWarpBitLLM:
     load_sec: float
     gpu_allocated_gib: float
     _opaque_mods: List[Any]
+    vision_model: Optional[nn.Module] = None
+    processor: Optional[Any] = None
+    full_config: Optional[Any] = None
+    mmproj_path: Optional[str] = None
     _mm: Optional[mmap.mmap] = None
     _fh: Any = None
+    _mm_vis: Optional[mmap.mmap] = None
+    _fh_vis: Any = None
+
+    @property
+    def has_vision(self) -> bool:
+        return self.vision_model is not None and self.processor is not None
 
     def close(self) -> None:
         for mod in self._opaque_mods:
             if hasattr(mod, "close"):
                 mod.close()
         self._opaque_mods.clear()
-        if self._mm is not None:
-            try:
-                self._mm.close()
-            except Exception:
-                pass
-            self._mm = None
-        if self._fh is not None:
-            try:
-                self._fh.close()
-            except Exception:
-                pass
-            self._fh = None
+        for attr in ("_mm", "_fh", "_mm_vis", "_fh_vis"):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                try:
+                    obj.close()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
         self.runtime.close()
 
     @torch.inference_mode()
@@ -571,6 +613,38 @@ class LoadedWarpBitLLM:
             return logits
         return F.linear(h.to(dtype=self.lm_head_weight.dtype), self.lm_head_weight).float()
 
+    def _compute_mrope_prefill(
+        self,
+        input_ids: torch.Tensor,
+        image_grid_thw: torch.Tensor,
+        attention_mask: Optional[torch.Tensor],
+        mm_token_type_ids: Optional[torch.Tensor],
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        if self.arch == "qwen35":
+            from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5Model as _MMCls
+        else:
+            try:
+                from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeModel as _MMCls
+            except ImportError:
+                from transformers.models.qwen4_exp.modeling_qwen4_exp import Qwen4ExpModel as _MMCls
+
+        class _RopeProxy:
+            def __init__(self, cfg: Any, vis: Any) -> None:
+                self.config = cfg
+                self.visual = vis
+                self.rope_deltas = None
+
+        proxy = _RopeProxy(self.full_config, self.vision_model)
+        pos_ids, rope_deltas = _MMCls.get_rope_index(
+            proxy,
+            input_ids=input_ids,
+            image_grid_thw=image_grid_thw,
+            video_grid_thw=None,
+            attention_mask=attention_mask,
+            mm_token_type_ids=mm_token_type_ids,
+        )
+        return pos_ids.to(self.device), rope_deltas.to(self.device)
+
     @torch.inference_mode()
     def generate(
         self,
@@ -579,11 +653,9 @@ class LoadedWarpBitLLM:
         temperature: float = 0.0,
         top_p: float = 0.9,
         stream_callback: Optional[Any] = None,
+        images: Optional[Sequence[Any]] = None,
     ) -> Tuple[str, Dict[str, Any]]:
-        """Run native autoregressive generation using the model's exact KV & GDN recurrent cache."""
-        input_ids = self.tokenizer.encode(prompt_text, return_tensors="pt").to(self.device)
-        prompt_len = int(input_ids.shape[1])
-
+        """Run native autoregressive generation (text-only or multimodal VLM with mmproj)."""
         eos_ids = set()
         if getattr(self.tokenizer, "eos_token_id", None) is not None:
             eos_val = self.tokenizer.eos_token_id
@@ -596,10 +668,65 @@ class LoadedWarpBitLLM:
             if isinstance(tid, int) and tid >= 0:
                 eos_ids.add(tid)
 
+        has_images = bool(images)
+        rope_deltas: Optional[torch.Tensor] = None
+        position_ids: Optional[torch.Tensor] = None
+        attention_mask: Optional[torch.Tensor] = None
+
         torch.cuda.synchronize(self.device)
         t_prefill0 = time.perf_counter()
-        embeds = self._embed_ids(input_ids)
-        out = self.model(inputs_embeds=embeds, use_cache=True)
+
+        if has_images:
+            _demand(
+                self.has_vision,
+                "Images were provided, but no companion mmproj vision tower is loaded. "
+                "Place `mmproj-*.gguf` alongside the model GGUF or pass `--mmproj <path>`.",
+            )
+            pil_images = _coerce_pil_images(images or [])
+            proc_inp = self.processor(text=[prompt_text], images=pil_images, return_tensors="pt")
+            input_ids = proc_inp["input_ids"].to(self.device)
+            attention_mask = proc_inp.get("attention_mask")
+            if attention_mask is not None:
+                attention_mask = attention_mask.to(self.device)
+            mm_token_type_ids = proc_inp.get("mm_token_type_ids")
+            if mm_token_type_ids is not None:
+                mm_token_type_ids = mm_token_type_ids.to(self.device)
+            pixel_values = proc_inp["pixel_values"].to(device=self.device, dtype=self.act_dtype)
+            image_grid_thw = proc_inp["image_grid_thw"].to(self.device)
+
+            embeds = self._embed_ids(input_ids)
+            vis_out = self.vision_model(pixel_values, grid_thw=image_grid_thw, return_dict=True)
+            img_feats = (
+                vis_out.pooler_output
+                if hasattr(vis_out, "pooler_output") and vis_out.pooler_output is not None
+                else vis_out[0]
+            )
+            img_feats = img_feats.to(device=self.device, dtype=embeds.dtype)
+            img_tok_id = int(getattr(self.full_config, "image_token_id", 248056))
+            img_mask = (input_ids == img_tok_id)
+            n_img_tok = int(img_mask.sum().item())
+            _demand(
+                n_img_tok == int(img_feats.shape[0]),
+                f"Image token mismatch: prompt has {n_img_tok} image placeholders, vision tower produced {img_feats.shape[0]} features.",
+            )
+            embeds = embeds.masked_scatter(img_mask.unsqueeze(-1).expand_as(embeds), img_feats)
+            position_ids, rope_deltas = self._compute_mrope_prefill(
+                input_ids, image_grid_thw, attention_mask, mm_token_type_ids
+            )
+        else:
+            input_ids = self.tokenizer.encode(prompt_text, return_tensors="pt").to(self.device)
+            embeds = self._embed_ids(input_ids)
+
+        prompt_len = int(input_ids.shape[1])
+        prefill_kwargs: Dict[str, Any] = {"inputs_embeds": embeds, "use_cache": True}
+        if attention_mask is not None:
+            prefill_kwargs["attention_mask"] = attention_mask
+        if position_ids is not None:
+            prefill_kwargs["position_ids"] = position_ids
+        if self.arch == "qwen4exp":
+            prefill_kwargs["ple_input_ids"] = input_ids
+
+        out = self.model(**prefill_kwargs)
         past = out.past_key_values
         logits = self._project_logits(out.last_hidden_state[:, -1:, :])
         torch.cuda.synchronize(self.device)
@@ -607,6 +734,7 @@ class LoadedWarpBitLLM:
 
         generated: List[int] = []
         t_dec0 = time.perf_counter()
+        cur_seq_len = prompt_len
         for _ in range(max_new_tokens):
             if temperature <= 1e-5:
                 next_id = int(torch.argmax(logits[0]).item())
@@ -628,9 +756,20 @@ class LoadedWarpBitLLM:
 
             step_ids = torch.tensor([[next_id]], device=self.device, dtype=torch.long)
             step_emb = self._embed_ids(step_ids)
-            out = self.model(inputs_embeds=step_emb, past_key_values=past, use_cache=True)
+            dec_kwargs: Dict[str, Any] = {
+                "inputs_embeds": step_emb,
+                "past_key_values": past,
+                "use_cache": True,
+            }
+            if rope_deltas is not None:
+                step_pos = torch.full((3, 1, 1), cur_seq_len, device=self.device, dtype=torch.long)
+                dec_kwargs["position_ids"] = step_pos + rope_deltas.to(device=self.device, dtype=torch.long)
+            if self.arch == "qwen4exp":
+                dec_kwargs["ple_input_ids"] = step_ids
+            out = self.model(**dec_kwargs)
             past = out.past_key_values
             logits = self._project_logits(out.last_hidden_state[:, -1:, :])
+            cur_seq_len += 1
 
         torch.cuda.synchronize(self.device)
         decode_sec = max(1e-6, time.perf_counter() - t_dec0)
@@ -648,6 +787,7 @@ class LoadedWarpBitLLM:
                 / (1024.0 ** 3),
                 3,
             ),
+            "vision_active": has_images,
             "native_launches": tel.native_launches,
             "fallback_launches": tel.fallback_launches,
             "hot_path_mallocs": tel.hot_path_mallocs,
@@ -706,14 +846,152 @@ def _upload_embedded_codebooks(
             rt.set_default_rlut16()
 
 
+def _discover_mmproj_path(gguf_p: Path, mmproj_arg: Optional[Path | str]) -> Optional[Path]:
+    if mmproj_arg is None:
+        return None
+    if isinstance(mmproj_arg, str):
+        low = mmproj_arg.strip().lower()
+        if low in ("", "none", "off", "false"):
+            return None
+        if low == "auto":
+            cands = sorted(gguf_p.parent.glob("mmproj-*.gguf"))
+            return cands[0] if cands else None
+    p = Path(mmproj_arg).expanduser().resolve()
+    _demand(p.is_file(), f"Companion mmproj GGUF not found: {p}")
+    return p
+
+
+def _load_mmproj_vision_tower(
+    mmproj_p: Path,
+    arch: str,
+    meta_p: Path,
+    rt: ConsumerRuntime,
+    wb_dtype: WbDtype,
+    act_dtype: torch.dtype,
+    device: torch.device,
+    opaque_mods: List[Any],
+) -> Tuple[nn.Module, Any, mmap.mmap, Any]:
+    """Load a WarpBit compressed vision tower (`mmproj-*.gguf`) using opaque C-ABI linear handles."""
+    cfg_raw = json.loads((meta_p / "config.json").read_text(encoding="utf-8"))
+    if arch == "qwen35":
+        from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5Config
+        from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5VisionModel
+
+        full_cfg = Qwen3_5Config(**cfg_raw)
+        vcfg = full_cfg.vision_config
+        vcfg._attn_implementation = "sdpa"
+        with torch.device("meta"):
+            vis_model = Qwen3_5VisionModel(vcfg)
+    else:
+        try:
+            from transformers.models.qwen4_moe.configuration_qwen4_moe import Qwen4MoeConfig as _FullCfg
+            from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeVisionModel as _VisCls
+        except ImportError:
+            from transformers.models.qwen4_exp.configuration_qwen4_exp import Qwen4ExpConfig as _FullCfg
+            from transformers.models.qwen4_exp.modeling_qwen4_exp import Qwen4ExpVisionModel as _VisCls
+
+        full_cfg = _FullCfg.from_pretrained(str(meta_p))
+        vcfg = full_cfg.vision_config
+        vcfg._attn_implementation = "sdpa"
+        with torch.device("meta"):
+            vis_model = _VisCls(vcfg)
+
+    fh_v = mmproj_p.open("rb")
+    mm_v = mmap.mmap(fh_v.fileno(), 0, access=mmap.ACCESS_READ)
+    kv_v, data_base_v, tbl_v = _parse_gguf_v3(mm_v, mmproj_p.stat().st_size)
+
+    # Upload 64-entry H6 codebook if present in mmproj
+    for tn, (shp, tid, rel_off, nb) in tbl_v.items():
+        if tn.startswith("warpbit.") and "h6" in tn.lower():
+            mv = memoryview(mm_v)[data_base_v + rel_off : data_base_v + rel_off + nb]
+            try:
+                cb64 = _read_dense_tensor(mv, shp, tid).float().reshape(64).numpy()
+            finally:
+                mv.release()
+            rt.set_codebook_h6(cb64.tolist())
+
+    # Collect optional biases and orig_cols metadata for padded linears (e.g. 4304 -> 4320)
+    bias_cache: Dict[str, torch.Tensor] = {}
+    orig_cols_map: Dict[str, int] = {}
+    for gname, (shp, tid, rel_off, nb) in tbl_v.items():
+        if not gname.startswith("v."):
+            continue
+        sub = gname[2:]
+        if sub.endswith(".orig_cols"):
+            mv = memoryview(mm_v)[data_base_v + rel_off : data_base_v + rel_off + math.prod(shp) * 4]
+            try:
+                orig_cols_map[sub[: -len(".orig_cols")]] = int(_read_dense_tensor(mv, shp, tid).reshape(-1)[0].item())
+            finally:
+                mv.release()
+        elif sub.endswith(".bias"):
+            bpe = 4 if tid in (0, 26) else 2
+            mv = memoryview(mm_v)[data_base_v + rel_off : data_base_v + rel_off + math.prod(shp) * bpe]
+            try:
+                bias_cache[sub[: -len(".bias")]] = _read_dense_tensor(mv, shp, tid).to(device=device, dtype=act_dtype).contiguous()
+            finally:
+                mv.release()
+
+    for gname, (shp, tid, rel_off, nb) in tbl_v.items():
+        if gname.startswith("warpbit.") or not gname.startswith("v."):
+            continue
+        sub = gname[2:]
+        if sub.endswith(".orig_cols"):
+            continue
+        off = data_base_v + rel_off
+        if tid in (0, 1, 30):
+            if sub.endswith(".bias") and sub[: -len(".bias")] in orig_cols_map:
+                continue
+            bpe = 4 if tid == 0 else 2
+            mv = memoryview(mm_v)[off : off + math.prod(shp) * bpe]
+            try:
+                ten = _read_dense_tensor(mv, shp, tid).to(device=device, dtype=act_dtype).contiguous()
+            finally:
+                mv.release()
+            _assign_param_or_buf(vis_model, sub, ten)
+        else:
+            _demand(sub.endswith(".weight"), f"Unexpected quantized vision tensor: {gname}")
+            mod_path = sub[: -len(".weight")]
+            nr, nc = int(shp[0]), int(shp[1])
+            orig_c = orig_cols_map.get(mod_path, nc)
+            raw_np = np.frombuffer(mm_v, dtype=np.uint8, count=nb, offset=off)
+            wh = rt.weight_create(
+                ggml_tid=tid,
+                raw_ptr=int(raw_np.ctypes.data),
+                n_bytes=nb,
+                out_features=nr,
+                in_features=nc,
+                rot_b=0,
+                rs_host_ptr=0,
+            )
+            bias_g = bias_cache.pop(mod_path, None)
+            mod = OpaqueWeightLinear(nc, nr, wh, rt, wb_dtype, act_dtype, bias=bias_g, orig_in_features=orig_c)
+            opaque_mods.append(mod)
+            _set_nested_attr(vis_model, mod_path, mod)
+
+    # Materialize rotary pos emb buffers (inv_freq) on device
+    for name, buf in list(vis_model.named_buffers()):
+        if getattr(buf, "is_meta", False) and name.endswith("rotary_pos_emb.inv_freq"):
+            dim = int(vcfg.hidden_size) // int(vcfg.num_heads) // 2
+            inv_freq = 1.0 / (10000.0 ** (torch.arange(0, dim, 2, dtype=torch.float32, device=device) / float(dim)))
+            _assign_param_or_buf(vis_model, name, inv_freq)
+
+    meta_left = [n for n, p in list(vis_model.named_parameters()) + list(vis_model.named_buffers()) if getattr(p, "is_meta", False)]
+    _demand(len(meta_left) == 0, f"Unresolved vision meta tensors remain: {meta_left[:8]}")
+    for p in vis_model.parameters():
+        p.requires_grad_(False)
+    vis_model.eval()
+    return vis_model, full_cfg, mm_v, fh_v
+
+
 def load_warpbit_llm(
     gguf_path: Path | str,
     meta_dir: Optional[Path | str] = None,
     vocab_device: str = "auto",
     head_device: str = "auto",
     library_path: Optional[Path | str] = None,
+    mmproj_path: Optional[Path | str] = "auto",
 ) -> LoadedWarpBitLLM:
-    """Load a compressed Qwen3.8-27B or Qwen4-35B-A3B WarpBit GGUF model via the native v1.1 C-ABI."""
+    """Load a compressed Qwen3.8-27B or Qwen4-35B-A3B WarpBit GGUF (and optional mmproj vision tower)."""
     t0 = time.perf_counter()
     gguf_p = Path(gguf_path).resolve()
     _demand(gguf_p.is_file(), f"GGUF file not found: {gguf_p}")
@@ -737,7 +1015,7 @@ def load_warpbit_llm(
     eff_vocab_dev = ("cpu" if total_vram_gib <= 14.5 else "gpu") if vocab_device == "auto" else vocab_device
     eff_head_dev = ("cpu" if total_vram_gib <= 14.5 else "gpu") if head_device == "auto" else head_device
 
-    from transformers import AutoTokenizer
+    from transformers import AutoProcessor, AutoTokenizer
 
     tok_dir = meta_p
     if not (tok_dir / "tokenizer.json").is_file() and (tok_dir / "tokenizer-compat" / "tokenizer.json").is_file():
@@ -765,6 +1043,18 @@ def load_warpbit_llm(
         rt.close()
         raise RuntimeError(f"Unsupported GGUF architecture '{arch}'. Expected 'qwen35' or 'qwen4exp'.")
 
+    vision_model: Optional[nn.Module] = None
+    processor: Optional[Any] = None
+    full_cfg: Optional[Any] = None
+    mm_vis: Optional[mmap.mmap] = None
+    fh_vis: Any = None
+    resolved_mmproj = _discover_mmproj_path(gguf_p, mmproj_path)
+    if resolved_mmproj is not None:
+        vision_model, full_cfg, mm_vis, fh_vis = _load_mmproj_vision_tower(
+            resolved_mmproj, arch, meta_p, rt, wb_dtype, act_dtype, device, opaque_mods
+        )
+        processor = AutoProcessor.from_pretrained(str(meta_p), trust_remote_code=True)
+
     torch.cuda.empty_cache()
     gc.collect()
     load_sec = time.perf_counter() - t0
@@ -784,8 +1074,14 @@ def load_warpbit_llm(
         load_sec=round(load_sec, 2),
         gpu_allocated_gib=round(gpu_alloc, 3),
         _opaque_mods=opaque_mods,
+        vision_model=vision_model,
+        processor=processor,
+        full_config=full_cfg,
+        mmproj_path=str(resolved_mmproj) if resolved_mmproj else None,
         _mm=mm,
         _fh=fh,
+        _mm_vis=mm_vis,
+        _fh_vis=fh_vis,
     )
 
 

@@ -2,15 +2,20 @@
 """ComfyUI custom nodes for zero-compile WarpBit GGUF model execution (NVIDIA & AMD).
 
 Exposes:
-  - `WarpBitLoaderGGUF`: loads WarpBit non-standard GGUF v3 diffusion checkpoints
-    (Wan2.2 I2V, Z-Image-Turbo, ACE-Step) directly into ComfyUI using the prebuilt
+  - `WarpBitLoaderGGUF`: loads WarpBit GGUF v3 diffusion checkpoints
+    (`Wan2.2-I2V-A14B`, `Z-Image-Turbo` / Lumina2, and optional `base_model`-backed
+    `ACE-Step 1.5 XL` decoder replacement) directly into ComfyUI using the prebuilt
     native GPU runtime (`warpbit_consumer_*.dll` on Windows, `libwarpbit_consumer_*.so` on Linux).
+  - `WarpBitACEStepPatcher`: replaces the heavy BF16 DiT decoder inside a ComfyUI
+    ACE-Step 1.5 model with the compressed `3.67 GiB` WarpBit GGUF decoder while
+    preserving the lightweight official condition encoder and tokenizer.
   - `WarpBitRuntimeLoRALoader`: attaches standard LoRA `.safetensors` files at runtime
     without dequantizing or merging compressed base weights.
 """
 
 from __future__ import annotations
 
+import gc
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -72,6 +77,26 @@ def _set_submodule(root_mod, dotted_name: str, new_mod) -> None:
     setattr(parent, parts[-1], new_mod)
 
 
+def _create_fused_qkv_module(q_mod, k_mod, v_mod):
+    """Combine three compressed WarpBitLinear modules (Q, K, V) into a ComfyUI fused `qkv` linear."""
+    import torch
+    import torch.nn as nn
+
+    class WarpBitFusedQKVLinear(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.q_proj = q_mod
+            self.k_proj = k_mod
+            self.v_proj = v_mod
+            self.in_features = int(q_mod.in_features)
+            self.out_features = int(q_mod.out_features + k_mod.out_features + v_mod.out_features)
+
+        def forward(self, x):
+            return torch.cat((self.q_proj(x), self.k_proj(x), self.v_proj(x)), dim=-1)
+
+    return WarpBitFusedQKVLinear()
+
+
 def _map_wan_diffusers_key_to_comfy(key: str) -> str:
     """Translate Diffusers `WanTransformer3DModel` key names to ComfyUI `WanModel` names."""
     direct = {
@@ -115,11 +140,122 @@ def _map_wan_diffusers_key_to_comfy(key: str) -> str:
     return key
 
 
+def _map_zimage_diffusers_key_to_comfy(key: str) -> str:
+    """Translate Diffusers `ZImageTransformer2DModel` keys to ComfyUI `NextDiT` (Lumina2/Z-Image) keys."""
+    direct = {
+        "all_final_layer.2-1.linear": "final_layer.linear",
+        "all_final_layer.2-1.adaLN_modulation.1": "final_layer.adaLN_modulation.1",
+        "all_x_embedder.2-1": "x_embedder",
+    }
+    for src, dst in direct.items():
+        if key == src:
+            return dst
+        if key.startswith(f"{src}."):
+            return dst + key[len(src) :]
+
+    remapped = key
+    remapped = remapped.replace(".attention.norm_q", ".attention.q_norm")
+    remapped = remapped.replace(".attention.norm_k", ".attention.k_norm")
+    remapped = remapped.replace(".attention.to_out.0", ".attention.out")
+    return remapped
+
+
+def _map_acestep15_diffusers_key_to_comfy(key: str) -> str:
+    """Translate Diffusers ACE-Step 1.5 DiT decoder keys to ComfyUI `AceStepDiTModel` keys."""
+    direct = {
+        "proj_in_conv": "proj_in.1",
+        "proj_out_conv": "proj_out.1",
+    }
+    for src, dst in direct.items():
+        if key == src:
+            return dst
+        if key.startswith(f"{src}."):
+            return dst + key[len(src) :]
+
+    if key.startswith("layers."):
+        remapped = key
+        remapped = remapped.replace(".to_out.0", ".o_proj")
+        remapped = remapped.replace(".to_q", ".q_proj")
+        remapped = remapped.replace(".to_k", ".k_proj")
+        remapped = remapped.replace(".to_v", ".v_proj")
+        remapped = remapped.replace(".norm_q", ".q_norm")
+        remapped = remapped.replace(".norm_k", ".k_norm")
+        return remapped
+
+    return key
+
+
 def _is_wan_diffusers_gguf(parsed) -> bool:
     arch = str(parsed.kv.get("general.architecture", "")).lower()
     if arch.startswith("wan"):
         return any(k.startswith("condition_embedder.") or ".attn1.to_q." in k for k in parsed.tensors)
     return False
+
+
+def _is_zimage_diffusers_gguf(parsed) -> bool:
+    arch = str(parsed.kv.get("general.architecture", "")).lower()
+    has_diffusers_zimg = (
+        "noise_refiner.0.attention.norm_k.weight" in parsed.tensors
+        or "all_final_layer.2-1.linear.weight" in parsed.tensors
+    )
+    return has_diffusers_zimg and (arch in ("lumina2", "z_image", "zimage", "") or "cap_embedder.1.weight" in parsed.tensors)
+
+
+def _is_acestep15_diffusers_gguf(parsed) -> bool:
+    arch = str(parsed.kv.get("general.architecture", "")).lower()
+    if "acestep" in arch or "ace_step" in arch:
+        return True
+    return (
+        "proj_in_conv.weight" in parsed.tensors
+        and "time_embed_r.linear_1.weight" in parsed.tensors
+        and "layers.0.self_attn.to_q.weight" in parsed.tensors
+    )
+
+
+def _build_comfy_meta_sd(parsed) -> Tuple[Dict[str, Any], str]:
+    """Build ComfyUI detection meta state_dict and return `(meta_sd, adapter_mode)`."""
+    import torch
+
+    is_wan = _is_wan_diffusers_gguf(parsed)
+    is_zimg = _is_zimage_diffusers_gguf(parsed)
+    is_ace = _is_acestep15_diffusers_gguf(parsed)
+    mode = "wan" if is_wan else ("zimage" if is_zimg else ("acestep15" if is_ace else "native"))
+
+    meta_sd: Dict[str, Any] = {}
+    qkv_groups: Dict[str, Dict[str, Tuple[int, ...]]] = {}
+
+    for name, ent in parsed.tensors.items():
+        if name.startswith("warpbit."):
+            continue
+        clean = name[len("diffusion_model.") :] if name.startswith("diffusion_model.") else name
+        if mode == "zimage":
+            for suffix in (".attention.to_q.weight", ".attention.to_k.weight", ".attention.to_v.weight"):
+                if clean.endswith(suffix):
+                    blk_pfx = clean[: -len(suffix)]
+                    role = suffix.split(".")[-2]
+                    qkv_groups.setdefault(blk_pfx, {})[role] = ent.shape
+                    break
+            else:
+                mapped = _map_zimage_diffusers_key_to_comfy(clean)
+                meta_sd[f"diffusion_model.{mapped}"] = torch.empty(ent.shape, dtype=torch.bfloat16, device="meta")
+        elif mode == "wan":
+            mapped = _map_wan_diffusers_key_to_comfy(clean)
+            meta_sd[f"diffusion_model.{mapped}"] = torch.empty(ent.shape, dtype=torch.bfloat16, device="meta")
+        elif mode == "acestep15":
+            mapped = _map_acestep15_diffusers_key_to_comfy(clean)
+            meta_sd[f"diffusion_model.{mapped}"] = torch.empty(ent.shape, dtype=torch.bfloat16, device="meta")
+        else:
+            meta_sd[f"diffusion_model.{clean}"] = torch.empty(ent.shape, dtype=torch.bfloat16, device="meta")
+
+    for blk_pfx, parts in qkv_groups.items():
+        if {"to_q", "to_k", "to_v"}.issubset(parts.keys()):
+            out_tot = int(parts["to_q"][0]) + int(parts["to_k"][0]) + int(parts["to_v"][0])
+            in_dim = int(parts["to_q"][1])
+            meta_sd[f"diffusion_model.{blk_pfx}.attention.qkv.weight"] = torch.empty(
+                (out_tot, in_dim), dtype=torch.bfloat16, device="meta"
+            )
+
+    return meta_sd, mode
 
 
 def bind_warpbit_linears_into_module(
@@ -128,6 +264,8 @@ def bind_warpbit_linears_into_module(
     runtime: Optional[ConsumerRuntime] = None,
     device: str = "cuda",
     remap_wan_diffusers: bool = False,
+    remap_zimage_diffusers: bool = False,
+    remap_acestep15_diffusers: bool = False,
 ) -> Tuple[int, int]:
     """Bind all quantized linears and dense parameters from a WarpBit GGUF into `model_module`.
 
@@ -138,19 +276,26 @@ def bind_warpbit_linears_into_module(
 
     rt = runtime or _get_shared_runtime()
     parsed, dense_state, quant_linears = load_gguf_tensors_for_runtime(gguf_path, rt, device=device)
-    do_wan_remap = bool(remap_wan_diffusers) and _is_wan_diffusers_gguf(parsed)
+    do_wan = bool(remap_wan_diffusers) and _is_wan_diffusers_gguf(parsed)
+    do_zimg = bool(remap_zimage_diffusers) and _is_zimage_diffusers_gguf(parsed)
+    do_ace = bool(remap_acestep15_diffusers) and _is_acestep15_diffusers_gguf(parsed)
 
     def _norm_target(name: str) -> str:
         clean = name[len("diffusion_model.") :] if name.startswith("diffusion_model.") else name
-        return _map_wan_diffusers_key_to_comfy(clean) if do_wan_remap else clean
+        if do_wan:
+            return _map_wan_diffusers_key_to_comfy(clean)
+        if do_zimg:
+            return _map_zimage_diffusers_key_to_comfy(clean)
+        if do_ace:
+            return _map_acestep15_diffusers_key_to_comfy(clean)
+        return clean
 
-    bound_prefixes: set[str] = set()
-    for prefix, spec in quant_linears.items():
+    def _make_wb_linear(prefix: str, spec: Dict[str, Any]):
         bias_key = f"{prefix}.bias"
         bias_ten = dense_state.pop(bias_key, None)
         if bias_ten is not None:
             bias_ten = bias_ten.to(device=device, dtype=torch.bfloat16 if rt.device_info().has_bf16 else torch.float16)
-        wb_lin = create_torch_linear_module(
+        return create_torch_linear_module(
             runtime=rt,
             tier=spec["tier"],
             out_features=spec["out_features"],
@@ -161,9 +306,36 @@ def bind_warpbit_linears_into_module(
             rot_block=spec["rot_block"],
             bias=bias_ten,
         )
+
+    bound_prefixes: set[str] = set()
+    zimg_qkv_pending: Dict[str, Dict[str, Any]] = {}
+
+    for prefix, spec in quant_linears.items():
+        clean_pfx = prefix[len("diffusion_model.") :] if prefix.startswith("diffusion_model.") else prefix
+        if do_zimg:
+            matched_qkv = False
+            for role in ("to_q", "to_k", "to_v"):
+                suffix = f".attention.{role}"
+                if clean_pfx.endswith(suffix):
+                    blk_pfx = clean_pfx[: -len(suffix)]
+                    zimg_qkv_pending.setdefault(blk_pfx, {})[role] = _make_wb_linear(prefix, spec)
+                    matched_qkv = True
+                    break
+            if matched_qkv:
+                continue
+
+        wb_lin = _make_wb_linear(prefix, spec)
         target_name = _norm_target(prefix)
         _set_submodule(model_module, target_name, wb_lin)
         bound_prefixes.add(target_name)
+
+    for blk_pfx, parts in zimg_qkv_pending.items():
+        if not {"to_q", "to_k", "to_v"}.issubset(parts.keys()):
+            raise RuntimeError(f"Incomplete Z-Image QKV group at '{blk_pfx}': {sorted(parts.keys())}")
+        fused_qkv = _create_fused_qkv_module(parts["to_q"], parts["to_k"], parts["to_v"])
+        target_qkv = f"{blk_pfx}.attention.qkv"
+        _set_submodule(model_module, target_qkv, fused_qkv)
+        bound_prefixes.add(target_qkv)
 
     cleaned_dense: Dict[str, Any] = {}
     for k, v in dense_state.items():
@@ -189,6 +361,23 @@ def bind_warpbit_linears_into_module(
         raise RuntimeError(f"Unmaterialized meta tensors remain after GGUF bind: {lingering_meta[:10]}")
 
     return len(bound_prefixes), len(cleaned_dense)
+
+
+def load_warpbit_acestep_decoder(
+    decoder_module,
+    gguf_path: str | Path,
+    runtime: Optional[ConsumerRuntime] = None,
+    device: str = "cuda",
+    comfy_layout: bool = True,
+) -> Tuple[int, int]:
+    """Bind the compressed ACE-Step 1.5 XL WarpBit GGUF decoder into a ComfyUI or Diffusers decoder module."""
+    return bind_warpbit_linears_into_module(
+        decoder_module,
+        gguf_path=gguf_path,
+        runtime=runtime,
+        device=device,
+        remap_acestep15_diffusers=bool(comfy_layout),
+    )
 
 
 def attach_safetensors_lora_runtime(
@@ -226,9 +415,12 @@ def attach_safetensors_lora_runtime(
             continue
         entry = pairs.get(name)
         if not entry:
-            # Support attaching Diffusers-named LoRAs onto ComfyUI-named WanModel modules
             for cand_k, cand_v in pairs.items():
-                if _map_wan_diffusers_key_to_comfy(cand_k) == name:
+                if (
+                    _map_wan_diffusers_key_to_comfy(cand_k) == name
+                    or _map_zimage_diffusers_key_to_comfy(cand_k) == name
+                    or _map_acestep15_diffusers_key_to_comfy(cand_k) == name
+                ):
                     entry = cand_v
                     break
         if not entry or "down" not in entry or "up" not in entry:
@@ -251,7 +443,10 @@ class WarpBitLoaderGGUF:
         return {
             "required": {
                 "unet_name": (_list_gguf_files(),),
-            }
+            },
+            "optional": {
+                "base_model": ("MODEL",),
+            },
         }
 
     RETURN_TYPES = ("MODEL",)
@@ -259,7 +454,7 @@ class WarpBitLoaderGGUF:
     CATEGORY = "WarpBit"
     TITLE = "WarpBit GGUF Diffusion Loader"
 
-    def load_unet(self, unet_name: str):
+    def load_unet(self, unet_name: str, base_model=None):
         import comfy.model_detection  # type: ignore
         import comfy.model_management as mm  # type: ignore
         import comfy.model_patcher  # type: ignore
@@ -270,20 +465,24 @@ class WarpBitLoaderGGUF:
         dev = str(mm.get_torch_device())
 
         parsed = parse_gguf_v3(gguf_path)
-        is_wan_diff = _is_wan_diffusers_gguf(parsed)
-        meta_sd: Dict[str, Any] = {}
-        for name, ent in parsed.tensors.items():
-            if name.startswith("warpbit."):
-                continue
-            clean = name[len("diffusion_model.") :] if name.startswith("diffusion_model.") else name
-            mapped = _map_wan_diffusers_key_to_comfy(clean) if is_wan_diff else clean
-            meta_sd[f"diffusion_model.{mapped}"] = torch.empty(ent.shape, dtype=torch.bfloat16, device="meta")
+        meta_sd, mode = _build_comfy_meta_sd(parsed)
+
+        if mode == "acestep15":
+            if base_model is None:
+                raise RuntimeError(
+                    f"'{gguf_path.name}' is an ACE-Step 1.5 XL DiT decoder-only GGUF. "
+                    "ComfyUI's ACE-Step 1.5 pipeline also requires the lightweight official condition encoder "
+                    "(e.g. `acestep_v1.5_turbo.safetensors`). Connect a `UNETLoader` into `WarpBitACEStepPatcher` "
+                    "(or pass it into `base_model` here) to replace the 7.8 GiB BF16 decoder with this 3.67 GiB "
+                    "WarpBit GGUF decoder in-place."
+                )
+            return WarpBitACEStepPatcher().patch_decoder(base_model, unet_name)
 
         model_config = comfy.model_detection.model_config_from_unet(meta_sd, "diffusion_model.")
         if model_config is None:
             raise RuntimeError(
-                f"ComfyUI could not infer diffusion architecture from GGUF header '{gguf_path.name}'. "
-                "Ensure your ComfyUI version supports this base model (e.g. Wan2.2 / Lumina2 / ACE-Step)."
+                f"ComfyUI could not infer diffusion architecture from GGUF header '{gguf_path.name}' (mode={mode}). "
+                "Ensure your ComfyUI version supports this base model (Wan2.2 / Z-Image Lumina2 / ACE-Step 1.5)."
             )
 
         with torch.device("meta"):
@@ -294,10 +493,12 @@ class WarpBitLoaderGGUF:
             gguf_path,
             runtime=rt,
             device=dev,
-            remap_wan_diffusers=is_wan_diff,
+            remap_wan_diffusers=(mode == "wan"),
+            remap_zimage_diffusers=(mode == "zimage"),
+            remap_acestep15_diffusers=False,
         )
         print(
-            f"[ComfyUI-WarpBit] Loaded {gguf_path.name} -> {n_q} native quantized linears + {n_d} dense tensors "
+            f"[ComfyUI-WarpBit] Loaded {gguf_path.name} (mode={mode}) -> {n_q} native quantized linears + {n_d} dense tensors "
             f"(runtime={rt.lib_path.name})",
             flush=True,
         )
@@ -307,6 +508,58 @@ class WarpBitLoaderGGUF:
             offload_device=mm.unet_offload_device(),
         )
         return (patcher,)
+
+
+class WarpBitACEStepPatcher:
+    """ComfyUI node: swap ACE-Step 1.5 BF16 DiT decoder in-place with WarpBit 3.67 GiB GGUF decoder."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> Dict[str, Any]:
+        return {
+            "required": {
+                "model": ("MODEL",),
+                "unet_name": (_list_gguf_files(),),
+            }
+        }
+
+    RETURN_TYPES = ("MODEL",)
+    FUNCTION = "patch_decoder"
+    CATEGORY = "WarpBit"
+    TITLE = "WarpBit ACE-Step 1.5 Decoder Patcher"
+
+    def patch_decoder(self, model, unet_name: str):
+        import comfy.model_management as mm  # type: ignore
+        import torch
+
+        gguf_path = _resolve_gguf_path(unet_name)
+        rt = _get_shared_runtime()
+        dev = str(mm.get_torch_device())
+
+        cloned = model.clone()
+        diff_mod = getattr(cloned.model, "diffusion_model", None)
+        decoder = getattr(diff_mod, "decoder", None)
+        if decoder is None:
+            raise RuntimeError(
+                "Input `model` does not expose `diffusion_model.decoder`. "
+                "Load an ACE-Step 1.5 base model (`UNETLoader` / `CheckpointLoaderSimple`) before `WarpBitACEStepPatcher`."
+            )
+
+        n_q, n_d = load_warpbit_acestep_decoder(
+            decoder,
+            gguf_path=gguf_path,
+            runtime=rt,
+            device=dev,
+            comfy_layout=True,
+        )
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        print(
+            f"[ComfyUI-WarpBit] Patched ACE-Step 1.5 decoder with {gguf_path.name} -> "
+            f"{n_q} native quantized linears + {n_d} dense tensors (runtime={rt.lib_path.name})",
+            flush=True,
+        )
+        return (cloned,)
 
 
 class WarpBitRuntimeLoRALoader:
@@ -353,10 +606,12 @@ class WarpBitRuntimeLoRALoader:
 
 NODE_CLASS_MAPPINGS = {
     "WarpBitLoaderGGUF": WarpBitLoaderGGUF,
+    "WarpBitACEStepPatcher": WarpBitACEStepPatcher,
     "WarpBitRuntimeLoRALoader": WarpBitRuntimeLoRALoader,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "WarpBitLoaderGGUF": "WarpBit GGUF Diffusion Loader",
+    "WarpBitACEStepPatcher": "WarpBit ACE-Step 1.5 Decoder Patcher",
     "WarpBitRuntimeLoRALoader": "WarpBit Zero-Merge Runtime LoRA",
 }

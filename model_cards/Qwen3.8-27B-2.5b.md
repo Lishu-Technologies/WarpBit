@@ -4,7 +4,7 @@
 - **Format**: Compressed GGUF (`12.70 GiB`) + aligned companion vision tower (`308.35 MiB` `mmproj`)
 - **Download**:
   - HuggingFace: https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF
-  - ModelScope: https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6
+  - ModelScope: https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-2.5b-GGUF
 
 ## Measured Runtime Profile (12 GB & 16 GB+ Consumer GPUs)
 

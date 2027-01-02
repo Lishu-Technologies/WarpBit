@@ -65,11 +65,11 @@ All figures below were measured directly on an **NVIDIA L4 (24 GB)** consumer-ar
 
 | Model | Size & GPU Needed | Measured Speed | Quality at a Glance | Download |
 | :--- | :--- | :--- | :--- | :---: |
-| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)**<br>*Text + Vision (MoE)* | `25.2 GiB` (`-76%`)<br>16–24 GB GPU (`15.7 GiB` VRAM) | **`27.1 tok/s`** decode<br>`1,493 tok/s` prefill | `92.5%` GSM8K · `84.2%` HumanEval<br>Includes `480 MiB` vision tower | [HuggingFace](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF) |
-| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*Text + Vision (Dense)* | `7.75 GiB` 64L backbone (`12.7 GiB` GGUF, `-75%`)<br>**12 GB GPU** (`9.96 GiB` peak incl. vision; `13.3 GiB` all-VRAM) | **`14.8 tok/s`** decode<br>`669 tok/s` prefill | `94.1%` math agreement vs BF16<br>`4/4` verbatim vision match (`308 MiB`) | [HuggingFace](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-v6) |
-| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)**<br>*Dual-14B Video* | `13.4 GiB` pair (`-75%`)<br>24 GB dual-resident / 16 GB single | **`26.7 s/step`** (`480P×49f`)<br>8-step runtime LoRA | Visually near-identical to BF16<br>Includes ComfyUI workflow JSON | [HuggingFace](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
-| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)**<br>*6B Text-to-Image* | `4.8 GiB` (`-58%` DiT)<br>8 GB DiT / 16 GB full pipe | **`14.7 s`** (`1024×1024`)<br>**`96%–99%`** native speed | `99.5%` fine-detail retention<br>Crisp CN/EN text, skin & glass | [HuggingFace](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
-| **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz Stereo Music* | `3.7 GiB` (`-53%`)<br>6–8 GB GPUs | **`0.90 s`** → 20 s stereo<br>`22×` faster than real-time | `CLAP 0.993` · Vocal diff `1.9%–7.4%`<br>Air, reverb tail & stereo intact | [HuggingFace](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
+| **[Qwen4-35B-A3B](model_cards/Qwen4-35B-A3B-3.25b.md)**<br>*Text + Vision (MoE)* | `25.2 GiB` (`-76%`)<br>16–24 GB GPU (`15.7 GiB` VRAM) | **`27.1 tok/s`** decode<br>`1,493 tok/s` prefill | `92.5%` GSM8K · `84.2%` HumanEval<br>Includes `480 MiB` vision tower | [HF](https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-3.25b-GGUF) |
+| **[Qwen3.8-27B](model_cards/Qwen3.8-27B-2.5b.md)**<br>*Text + Vision (Dense)* | `7.75 GiB` 64L backbone (`12.7 GiB` GGUF, `-75%`)<br>**12 GB GPU** (`9.96 GiB` peak incl. vision; `13.3 GiB` all-VRAM) | **`14.8 tok/s`** decode<br>`669 tok/s` prefill | `94.1%` math agreement vs BF16<br>`4/4` verbatim vision match (`308 MiB`) | [HF](https://huggingface.co/Jugan1996/Qwen3.8-27B-WarpBit-2.5b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Qwen3.8-27B-WarpBit-2.5b-GGUF) |
+| **[Wan2.2-I2V-A14B](model_cards/Wan2.2-I2V-A14B-4b.md)**<br>*Dual-14B Video* | `13.4 GiB` pair (`-75%`)<br>24 GB dual-resident / 16 GB single | **`26.7 s/step`** (`480P×49f`)<br>8-step runtime LoRA | Visually near-identical to BF16<br>Includes ComfyUI workflow JSON | [HF](https://huggingface.co/Jugan1996/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Wan2.2-I2V-A14B-WarpBit-4b-GGUF) |
+| **[Z-Image-Turbo](model_cards/Z-Image-Turbo-6.5b.md)**<br>*6B Text-to-Image* | `4.8 GiB` (`-58%` DiT)<br>8 GB DiT / 16 GB full pipe | **`14.7 s`** (`1024×1024`)<br>**`96%–99%`** native speed | `99.5%` fine-detail retention<br>Crisp CN/EN text, skin & glass | [HF](https://huggingface.co/Jugan1996/Z-Image-Turbo-WarpBit-6.5b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/Z-Image-Turbo-WarpBit-6.5b-GGUF) |
+| **[ACE-Step 1.5 XL](model_cards/ACE-Step-1.5-XL-Turbo-7.35b.md)**<br>*48 kHz Stereo Music* | `3.7 GiB` (`-53%`)<br>6–8 GB GPUs | **`0.90 s`** → 20 s stereo<br>`22×` faster than real-time | `CLAP 0.993` · Vocal diff `1.9%–7.4%`<br>Air, reverb tail & stereo intact | [HF](https://huggingface.co/Jugan1996/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) · [ModelScope](https://modelscope.cn/models/jugan96/ACE-Step-1.5-XL-Turbo-WarpBit-7.35b-GGUF) |
 
 > [!NOTE]
 > **Evaluation scope**: For `Qwen4-35B-A3B`, `HumanEval` (164), `ARC-Challenge` (1,172), and `GPQA-Diamond` (198) are full-set runs; `GSM8K` (200) and `MMLU-Pro` (420) are fixed-subset runs via standard `lm-evaluation-harness`.
@@ -97,10 +97,13 @@ Run `Qwen3.8-27B` (fits **12 GB GPUs** via automatic CPU vocab placement) or `Qw
 git clone https://github.com/Lishu-Technologies/WarpBit.git
 cd WarpBit && pip install -e ".[llm]"
 
-# Interactive terminal chat (auto-downloads SHA-256 verified v1.1.0 native runtime)
+# Interactive terminal chat (auto-downloads SHA-256 verified v1.1.1 native runtime & auto-loads mmproj-*.gguf)
 warpbit-chat --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf
 
-# Or launch a local OpenAI-compatible HTTP server (/v1/chat/completions)
+# Multimodal image query (uses companion mmproj-*.gguf automatically)
+warpbit-chat --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf --image photo.png --prompt "Describe this image."
+
+# Or launch a local OpenAI-compatible HTTP server (/v1/chat/completions, supports text + image_url)
 warpbit-serve --model /path/to/Qwen3.8-27B-WarpBit-T-2.5b.gguf --port 8000
 ```
 

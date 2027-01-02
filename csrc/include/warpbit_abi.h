@@ -159,6 +159,8 @@ int32_t wb_c_trellis_linear(
 /* Built-in hardware verification & roofline autotune */
 double  wb_op_measure_stream_gbps(size_t bytes_per_buf);
 int     wb_op_selftest(void);
+int32_t wb_c_ctx_set_default_rlut16(wb_c_ctx_t* ctx);
+int32_t wb_c_ctx_set_codebook_h6(wb_c_ctx_t* ctx, const float* cb64_host);
 int     wb_c_llm_selftest(void);
 
 /* Opaque compressed LLM linear / MoE / table handles & native GDN primitives (v1.1) */

@@ -54,7 +54,7 @@ class WbTier(IntEnum):
 
 RELEASE_BASE_URL = os.environ.get(
     "WARPBIT_RELEASE_BASE_URL",
-    "https://github.com/Lishu-Technologies/WarpBit/releases/download/v1.1.0",
+    "https://github.com/Lishu-Technologies/WarpBit/releases/download/v1.1.1",
 ).rstrip("/")
 
 SUPPORTED_ARCHES: Dict[str, str] = {
@@ -515,11 +515,16 @@ class ConsumerRuntime:
             fn.argtypes = tune_args
             fn.restype = ctypes.c_int32
 
-        # v1.1.0 opaque LLM engine C-ABI extensions (bound when present in binary)
+        # v1.1.x opaque LLM engine C-ABI extensions (bound when present in binary)
         self._has_llm_ext = hasattr(lib, "wb_c_weight_create")
+        self._has_h6_cb = hasattr(lib, "wb_c_ctx_set_codebook_h6")
         if self._has_llm_ext:
             lib.wb_c_ctx_set_default_rlut16.argtypes = [ctypes.c_void_p]
             lib.wb_c_ctx_set_default_rlut16.restype = ctypes.c_int32
+
+            if self._has_h6_cb:
+                lib.wb_c_ctx_set_codebook_h6.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float)]
+                lib.wb_c_ctx_set_codebook_h6.restype = ctypes.c_int32
 
             lib.wb_c_llm_selftest.argtypes = []
             lib.wb_c_llm_selftest.restype = ctypes.c_int
@@ -700,6 +705,17 @@ class ConsumerRuntime:
         self.require_llm_ext()
         rc = int(self._lib.wb_c_ctx_set_default_rlut16(self._require_ctx()))
         _demand(rc == WbStatus.OK, f"wb_c_ctx_set_default_rlut16 failed with rc={rc}")
+
+    def set_codebook_h6(self, cb64: Sequence[float]) -> None:
+        self.require_llm_ext()
+        _demand(
+            bool(getattr(self, "_has_h6_cb", False)),
+            f"Native library {self.lib_path.name} does not expose v1.1.1 H6 codebook support (`wb_c_ctx_set_codebook_h6`).",
+        )
+        _demand(len(cb64) == 64, f"Expected 64 floats for H6 codebook, got {len(cb64)}")
+        arr = (ctypes.c_float * 64)(*[float(v) for v in cb64])
+        rc = int(self._lib.wb_c_ctx_set_codebook_h6(self._require_ctx(), arr))
+        _demand(rc == WbStatus.OK, f"wb_c_ctx_set_codebook_h6 failed with rc={rc}")
 
     def weight_create(
         self,

@@ -9,11 +9,12 @@ from warpbit_runtime.chat_cli import _format_chat_prompt
 from warpbit_runtime.loader import RELEASE_BASE_URL
 
 
-def test_v110_release_url_and_abi_header():
-    assert "v1.1.0" in RELEASE_BASE_URL
+def test_v111_release_url_and_abi_header():
+    assert "v1.1.1" in RELEASE_BASE_URL
     hdr = (Path(__file__).resolve().parents[1] / "csrc" / "include" / "warpbit_abi.h").read_text(encoding="utf-8")
     for sym in (
         "wb_c_ctx_set_default_rlut16",
+        "wb_c_ctx_set_codebook_h6",
         "wb_c_weight_create",
         "wb_c_weight_destroy",
         "wb_c_weight_linear",

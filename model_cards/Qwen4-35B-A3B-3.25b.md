@@ -4,7 +4,7 @@
 - **Format**: Compressed GGUF (`25.20 GiB`) + companion vision tower (`480.10 MiB` `mmproj`)
 - **Download**:
   - HuggingFace: https://huggingface.co/Jugan1996/Qwen4-35B-A3B-WarpBit-3.25b-GGUF
-  - ModelScope: https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-HT-3.25b-GGUF
+  - ModelScope: https://modelscope.cn/models/jugan96/Qwen4-35B-A3B-WarpBit-3.25b-GGUF
 
 ## Measured Runtime Profile (NVIDIA L4, 24 GB)
 
